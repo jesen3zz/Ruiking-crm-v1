@@ -1,0 +1,49 @@
+const mongoose = require('mongoose');
+const schema = require('./schemaValidate');
+
+import type { Request, Response } from 'express';
+import type { AuthenticatedRequest } from '@/types/common';
+
+module.exports = async (Model: any, req: Request, res: Response) => {
+  const { error, value } = schema.validate(req.body);
+  if (error) {
+    return res.status(400).json({
+      success: false,
+      result: null,
+      message: error.details[0]?.message,
+    });
+  }
+
+  const payload = { ...value };
+  const clientId =
+    typeof payload.client === 'object' && payload.client ? payload.client._id : payload.client;
+
+  if (clientId) {
+    payload.client = clientId;
+    const ClientModel = mongoose.model('Client');
+    const clientDoc = await ClientModel.findOne({ _id: clientId, removed: false }).exec();
+    if (clientDoc) {
+      if (!payload.company) payload.company = clientDoc.name;
+      if (!payload.email && clientDoc.email) payload.email = clientDoc.email;
+      if (!payload.phone && clientDoc.phone) payload.phone = clientDoc.phone;
+      if (!payload.country && clientDoc.country) payload.country = clientDoc.country;
+      if (!payload.address && clientDoc.address) payload.address = clientDoc.address;
+    }
+  } else {
+    delete payload.client;
+  }
+
+  const result = await new Model({
+    ...payload,
+    removed: false,
+    createdBy: (req as AuthenticatedRequest).admin?._id,
+  }).save();
+
+  return res.status(200).json({
+    success: true,
+    result,
+    message: 'Lead created successfully',
+  });
+};
+
+export {};

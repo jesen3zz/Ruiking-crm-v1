@@ -1,0 +1,13 @@
+node_modules/
+
+*.zip
+.DS_Store
+.idea
+notes.md
+.env.local
+
+*.pdf
+dist/
+.local-mongo-data/
+src/public/uploads/
+src/public/download/

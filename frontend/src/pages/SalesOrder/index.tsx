@@ -895,7 +895,7 @@ export default function SalesOrderPI() {
               </Descriptions.Item>
             </Descriptions>
 
-            <Divider orientation="left">关联生产 / 采购跟单实时进度</Divider>
+            <Divider titlePlacement="start">关联生产 / 采购跟单实时进度</Divider>
             <Table
               rowKey="_id"
               size="small"
@@ -1100,7 +1100,7 @@ export default function SalesOrderPI() {
               </Text>
             )}
 
-            <Divider orientation="left" style={{ marginTop: 24 }}>
+            <Divider titlePlacement="start" style={{ marginTop: 24 }}>
               操作溯源记录（谁在什么时候干了什么）
             </Divider>
             {progressDrawer.logs.length > 0 ? (

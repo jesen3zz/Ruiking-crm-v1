@@ -13,7 +13,9 @@ const modelNames = (dir) =>
 // The order is intentional: the original glob produced reverse alphabetical
 // entity order, and the generated router relies on it.
 const expectedEntities = [
+  ['worktask', 'WorkTask', 'workTaskController'],
   ['taxes', 'Taxes', 'taxesController'],
+  ['supplier', 'Supplier', 'supplierController'],
   ['salesorder', 'SalesOrder', 'salesOrderController'],
   ['quote', 'Quote', 'quoteController'],
   ['productcategory', 'ProductCategory', 'productCategoryController'],
@@ -28,7 +30,9 @@ const expectedEntities = [
   ['lead', 'Lead', 'leadController'],
   ['invoice', 'Invoice', 'invoiceController'],
   ['inventorystock', 'InventoryStock', 'inventoryStockController'],
+  ['fulfillmenttask', 'FulfillmentTask', 'fulfillmentTaskController'],
   ['client', 'Client', 'clientController'],
+  ['activitylog', 'ActivityLog', 'activityLogController'],
 ];
 
 const crudRoutes = [

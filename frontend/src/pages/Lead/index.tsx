@@ -415,7 +415,7 @@ export default function LeadPage() {
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="点击任意线索右侧的【做报价】或【直接建 PI】，会自动带出该线索对应的客户资料并直接挑产品生成单据（若线索尚未绑定客户，系统会自动转档为客户）。"
+          title="点击任意线索右侧的【做报价】或【直接建 PI】，会自动带出该线索对应的客户资料并直接挑产品生成单据（若线索尚未绑定客户，系统会自动转档为客户）。"
         />
         <Table
           rowKey="_id"

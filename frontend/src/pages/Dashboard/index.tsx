@@ -127,49 +127,49 @@ export default function TradeDashboard() {
 
       {/* 1. Core KPI Cards */}
       <Row gutter={[16, 16]}>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="已确认 PI 成交总额 (USD)"
               value={kpis.totalPiUsd || 0}
               precision={2}
               prefix={<DollarOutlined style={{ color: '#14b8a6' }} />}
-              valueStyle={{ color: isDark ? '#2dd4bf' : '#0f766e', fontWeight: 700 }}
+              styles={{ content: { color: isDark ? '#2dd4bf' : '#0f766e', fontWeight: 700, fontSize: 22 } }}
             />
             <div style={{ fontSize: 12, color: 'var(--rk-text-secondary, #888)', marginTop: 6 }}>
               已确认 PI：{kpis.confirmedPis || 0} 单 / 共 {kpis.totalPis || 0} 单
             </div>
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="已确认收款 (定金+尾款 USD)"
               value={kpis.totalCollectedUsd || 0}
               precision={2}
               prefix={<FileDoneOutlined style={{ color: '#52c41a' }} />}
-              valueStyle={{ color: isDark ? '#4ade80' : '#389e0d', fontWeight: 700 }}
+              styles={{ content: { color: isDark ? '#4ade80' : '#389e0d', fontWeight: 700, fontSize: 22 } }}
             />
             <div style={{ fontSize: 12, color: 'var(--rk-text-secondary, #888)', marginTop: 6 }}>
               已开正式 Invoice 总额：${Number(kpis.totalInvoiceUsd || 0).toFixed(2)}
             </div>
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="预估订单毛利 (USD)"
               value={kpis.estimatedProfitUsd || 0}
               precision={2}
               prefix={<RiseOutlined style={{ color: isDark ? '#c084fc' : '#722ed1' }} />}
-              valueStyle={{ color: isDark ? '#c084fc' : '#531dab', fontWeight: 700 }}
+              styles={{ content: { color: isDark ? '#c084fc' : '#531dab', fontWeight: 700, fontSize: 22 } }}
             />
             <div style={{ fontSize: 12, color: '#888', marginTop: 6 }}>
               参考毛利率：{kpis.estimatedMarginPercent || 0}%（按采购底价 RMB 折算）
             </div>
           </Card>
         </Col>
-        <Col xs={24} sm={12} lg={6}>
+        <Col xs={24} sm={12} xl={6}>
           <Card>
             <Statistic
               title="客户数 / 逾期跟单预警"

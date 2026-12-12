@@ -70,18 +70,35 @@ export default function TradeSettingsPage() {
   });
 
   useEffect(() => {
-    Promise.all([tradeGet('trade-profile'), tradeGet('exchange-rates')])
-      .then(([res, rateRes]: any[]) => {
+    let cancelled = false;
+    tradeGet('trade-profile')
+      .then((res: any) => {
+        if (cancelled) return;
         if (res?.success && res.result) {
           form.setFieldsValue(res.result);
           setLogoUrl(res.result.logoUrl || '');
           setBankAccounts(Array.isArray(res.result.bankAccounts) ? res.result.bankAccounts : []);
         }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    // Load live currencies in the background without blocking the Settings form
+    tradeGet('exchange-rates')
+      .then((rateRes: any) => {
+        if (cancelled) return;
         if (rateRes?.success && Array.isArray(rateRes.result?.currencies)) {
           setLiveCurrencies(rateRes.result.currencies);
         }
       })
-      .finally(() => setLoading(false));
+      .catch(() => {
+        // Fallback to POPULAR_CURRENCIES
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [form]);
 
   const persistProfile = async (overrideAccounts?: BankAccountItem[], overrideLogoUrl?: string) => {
@@ -125,9 +142,13 @@ export default function TradeSettingsPage() {
 
   const openBankModal = (editing: BankAccountItem | null = null) => {
     setBankModal({ open: true, editing });
+  };
+
+  useEffect(() => {
+    if (!bankModal.open) return;
     bankForm.resetFields();
-    if (editing) {
-      bankForm.setFieldsValue(editing);
+    if (bankModal.editing) {
+      bankForm.setFieldsValue(bankModal.editing);
     } else {
       bankForm.setFieldsValue({
         currency: 'USD',
@@ -136,7 +157,7 @@ export default function TradeSettingsPage() {
         notes: 'Please send T/T bank slip via email/WhatsApp after remittance.',
       });
     }
-  };
+  }, [bankModal, bankForm, form, bankAccounts.length]);
 
   const handleSaveBankAccount = async () => {
     const vals = await bankForm.validateFields();
@@ -178,14 +199,6 @@ export default function TradeSettingsPage() {
     }
     await persistProfile(nextList);
   };
-
-  if (loading) {
-    return (
-      <div style={{ padding: 80, textAlign: 'center' }}>
-        <Spin size="large" />
-      </div>
-    );
-  }
 
   const bankColumns = [
     {
@@ -252,6 +265,7 @@ export default function TradeSettingsPage() {
 
   return (
     <div style={{ padding: '20px 24px', maxWidth: 1120 }}>
+      <Spin spinning={loading}>
       <Card
         title="公司品牌（名称 & Logo）与收款银行账户设置"
         extra={
@@ -269,7 +283,7 @@ export default function TradeSettingsPage() {
           type="info"
           showIcon
           style={{ marginBottom: 20 }}
-          message="此处配置的公司名称、自定义 Logo 会实时同步到左侧导航栏、登录页、浏览器标题及所有导出的报价单 / PI / 正式发票 PDF；下方添加的多个收款银行账户，在新建报价或 PI 时可直接下拉选择并自动印在单证底部。"
+          title="此处配置的公司名称、自定义 Logo 会实时同步到左侧导航栏、登录页、浏览器标题及所有导出的报价单 / PI / 正式发票 PDF；下方添加的多个收款银行账户，在新建报价或 PI 时可直接下拉选择并自动印在单证底部。"
         />
 
         <Form form={form} layout="vertical">
@@ -325,7 +339,7 @@ export default function TradeSettingsPage() {
                 <Col span={10}>
                   <Form.Item
                     name="brandLogoText"
-                    label="品牌简称（如 RUIKING）"
+                    label="品牌简称"
                     rules={[{ required: true, message: '请输入品牌简称' }]}
                   >
                     <Input placeholder="RUIKING" />
@@ -378,8 +392,17 @@ export default function TradeSettingsPage() {
             <BankOutlined /> 二、收款银行账户管理（做报价 / PI 时可自由选择对应账户）
           </Divider>
 
-          <div style={{ marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <Text type="secondary">
+          <div
+            style={{
+              marginBottom: 12,
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 16,
+              flexWrap: 'wrap',
+            }}
+          >
+            <Text type="secondary" style={{ flex: 1, minWidth: 260 }}>
               可添加多个收款账户（如香港美金户、大陆人民币公账、欧元户、日元户等），新建报价/PI 时会自动按币种匹配或由业务员任选。
             </Text>
             <Button type="primary" icon={<PlusOutlined />} onClick={() => openBankModal(null)}>
@@ -408,11 +431,13 @@ export default function TradeSettingsPage() {
           </Button>
         </Form>
       </Card>
+      </Spin>
 
       {/* Add / Edit Bank Account Modal */}
       <Modal
         title={bankModal.editing ? '编辑收款银行账户' : '新增收款银行账户'}
         open={bankModal.open}
+        forceRender
         onCancel={() => setBankModal({ open: false, editing: null })}
         onOk={handleSaveBankAccount}
         okText="保存账户"

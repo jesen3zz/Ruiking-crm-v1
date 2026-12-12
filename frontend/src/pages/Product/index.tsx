@@ -438,7 +438,7 @@ export default function ProductCatalogPage() {
       >
         <Form form={form} layout="vertical">
           {/* 1. 客户可见基础区 (对应 PI 左侧 A~O) */}
-          <Divider orientation="left" style={{ marginTop: 0 }}>
+          <Divider titlePlacement="start" style={{ marginTop: 0 }}>
             一、客户展示信息（做报价 / PI 时自动带入左侧蓝色区）
           </Divider>
           <Row gutter={12}>
@@ -599,7 +599,7 @@ export default function ProductCatalogPage() {
           </Row>
 
           {/* 2. 内部黄色核算区 (对应 PI 右侧 P~V) */}
-          <Divider orientation="left">
+          <Divider titlePlacement="start">
             二、内部采购与多供应商核算（对应右侧黄色区，发给客户时自动隐藏）
           </Divider>
           <Row gutter={12}>

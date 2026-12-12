@@ -1,4 +1,4 @@
-import { useLayoutEffect, useEffect } from 'react';
+import { Suspense, useLayoutEffect, useEffect, useRef } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import { Layout, notification, Button } from 'antd';
@@ -29,6 +29,8 @@ import storePersist from '@/redux/storePersist';
 
 function RealtimeBridge() {
   const navigate = useNavigate();
+  const navigateRef = useRef(navigate);
+  navigateRef.current = navigate;
   const currentAdmin: any = useSelector(selectCurrentAdmin);
   const myId = String(currentAdmin?._id || '');
 
@@ -63,7 +65,7 @@ function RealtimeBridge() {
             size="small"
             onClick={() => {
               notification.destroy(key);
-              navigate(event.link!);
+              navigateRef.current(event.link!);
             }}
           >
             立即查看
@@ -76,7 +78,7 @@ function RealtimeBridge() {
       unsubscribe();
       stopTradeRealtime();
     };
-  }, [myId, navigate]);
+  }, [myId]);
 
   return null;
 }
@@ -126,7 +128,9 @@ export default function ErpCrmApp() {
                 maxWidth: 'none',
               }}
             >
-              <AppRouter />
+              <Suspense fallback={<PageLoader />}>
+                <AppRouter />
+              </Suspense>
             </Content>
           </Layout>
         ) : (
@@ -147,7 +151,9 @@ export default function ErpCrmApp() {
                 maxWidth: 1600,
               }}
             >
-              <AppRouter />
+              <Suspense fallback={<PageLoader />}>
+                <AppRouter />
+              </Suspense>
             </Content>
           </Layout>
         )}

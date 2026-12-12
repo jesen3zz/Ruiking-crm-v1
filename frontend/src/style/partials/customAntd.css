@@ -91,3 +91,32 @@ h6 {
     animation: App-logo-spin infinite 20s linear;
   }
 }
+
+/* Prevent card title and extra toolbars (search/filter/buttons) from overlapping on medium viewports */
+.ant-card-head {
+  padding-top: 8px !important;
+  padding-bottom: 8px !important;
+  min-height: 52px !important;
+}
+.ant-card-head-wrapper {
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+}
+.ant-card-head-title {
+  flex: 1 1 auto !important;
+  min-width: 180px;
+  padding: 4px 0 !important;
+  overflow: visible !important;
+}
+.ant-card-extra {
+  padding: 4px 0 !important;
+  margin-inline-start: auto !important;
+  max-width: 100%;
+}
+
+/* Let badge numbers pass clicks through to underlying icon buttons (e.g. notification bell) */
+.ant-badge .ant-badge-count,
+.ant-badge .ant-badge-dot {
+  pointer-events: none;
+}

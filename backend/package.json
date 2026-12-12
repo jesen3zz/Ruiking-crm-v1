@@ -1,6 +1,6 @@
 {
-  "name": "idurar-erp-crm",
-  "version": "4.1.0",
+  "name": "ruiking-crm-backend",
+  "version": "1.0.0",
   "engines": {
     "npm": "10.2.4",
     "node": "20.9.0"
@@ -64,15 +64,15 @@
     "typescript": "^7.0.2"
   },
   "main": "dist/server.js",
-  "author": "IDURAR",
-  "email": "hello@idurarapp.com",
-  "license": "Fair-code License",
+  "author": "jesen3zz",
+  "email": "jesen3zz@gmail.com",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/idurar/idurar-erp-crm/.git"
+    "url": "git+https://github.com/jesen3zz/Ruiking-crm-v1.git"
   },
   "bugs": {
-    "url": "https://github.com/idurar/idurar-erp-crm//issues"
+    "url": "https://github.com/jesen3zz/Ruiking-crm-v1/issues"
   },
-  "homepage": "https://github.com/idurar/idurar-erp-crm/#readme"
+  "homepage": "https://github.com/jesen3zz/Ruiking-crm-v1#readme"
 }

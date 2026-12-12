@@ -4,14 +4,14 @@ import { Layout, Col, Divider, Typography } from 'antd';
 
 import AuthLayout from '@/layout/AuthLayout';
 import SideContent from './SideContent';
-
-import logo from '@/style/images/idurar-crm-erp.svg';
+import { useBrand } from '@/context/brandContext';
 
 const { Content } = Layout;
 const { Title } = Typography;
 
 const AuthModule = ({ authContent, AUTH_TITLE, isForRegistre = false }: any) => {
   const translate = useLanguage();
+  const { brand, logoSrc } = useBrand();
   return (
     <AuthLayout sideContent={<SideContent />}>
       <Content
@@ -23,14 +23,15 @@ const AuthModule = ({ authContent, AUTH_TITLE, isForRegistre = false }: any) => 
       >
         <Col xs={{ span: 24 }} sm={{ span: 24 }} md={{ span: 0 }} span={0}>
           <img
-            src={logo}
-            alt="Logo"
+            src={logoSrc}
+            alt={brand.brandLogoText || 'RUIKING'}
             style={{
               margin: '0px auto 20px',
               display: 'block',
+              objectFit: 'contain',
+              maxHeight: 63,
+              maxWidth: 220,
             }}
-            height={63}
-            width={220}
           />
           <div className="space10" />
         </Col>

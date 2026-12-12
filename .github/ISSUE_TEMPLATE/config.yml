@@ -1,14 +1,8 @@
-blank_issues_enabled: false
+blank_issues_enabled: true
 contact_links:
-  - name: IDURAR website
-    url: https://www.idurarapp.com
-    about: Visit the official IDURAR ERP/CRM website.
-  - name: Self-hosted enterprise (cloud)
-    url: https://cloud.idurarapp.com
-    about: Self-hosted enterprise version of IDURAR.
-  - name: Documentation
-    url: https://github.com/idurar/idurar-erp-crm/tree/master/doc
-    about: Implementation-level developer documentation (architecture, API, customization, operations).
-  - name: Security vulnerability
-    url: https://github.com/idurar/idurar-erp-crm/security/advisories/new
-    about: Report security issues privately via GitHub Security Advisories (see SECURITY.md).
+  - name: Project Repository
+    url: https://github.com/jesen3zz/Ruiking-crm-v1
+    about: RUIKINGCRM系统 GitHub 仓库与说明文档
+  - name: Security Vulnerability
+    url: https://github.com/jesen3zz/Ruiking-crm-v1/security/advisories/new
+    about: 私密反馈安全漏洞（详见 SECURITY.md）

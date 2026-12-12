@@ -92,6 +92,11 @@ const fulfillmentTaskSchema = new mongoose.Schema({
     enum: ['pending', 'in_progress', 'ready', 'cancelled'],
     default: 'pending',
   },
+  priority: {
+    type: String,
+    enum: ['urgent', 'high', 'normal', 'low'],
+    default: 'normal',
+  },
   changeAlert: {
     type: String,
     enum: ['none', 'added', 'qty_changed', 'removed'],

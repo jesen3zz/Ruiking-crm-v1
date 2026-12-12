@@ -56,20 +56,41 @@ function modelController() {
       return res.status(404).json({ success: false, result: null, message: '未找到该跟单任务' });
     }
 
+    const admin = (req as any).admin;
+    const isOwner = admin?.role === 'owner';
+
     const {
       supplyType,
       supplierName,
       purchasePriceCny,
       expectedReadyDate,
       status,
+      priority,
       notes,
     } = req.body || {};
+
+    const currentPriority = existing.priority || 'normal';
+    const isChangingPriority =
+      priority !== undefined &&
+      ['urgent', 'high', 'normal', 'low'].includes(String(priority)) &&
+      String(priority) !== currentPriority;
+
+    if (isChangingPriority && !isOwner) {
+      return res.status(403).json({
+        success: false,
+        result: null,
+        message: '仅外贸经理有权调整订单优先级，跟单端不可修改优先级',
+      });
+    }
 
     const updates: Record<string, unknown> = { updated: new Date() };
     if (supplyType !== undefined) updates.supplyType = supplyType;
     if (supplierName !== undefined) updates.supplierName = supplierName;
     if (purchasePriceCny !== undefined) updates.purchasePriceCny = Number(purchasePriceCny || 0);
     if (expectedReadyDate !== undefined) updates.expectedReadyDate = expectedReadyDate;
+    if (isOwner && isChangingPriority) {
+      updates.priority = priority;
+    }
     if (notes !== undefined) updates.notes = notes;
     if (status !== undefined) {
       updates.status = status;
@@ -85,6 +106,19 @@ function modelController() {
     ).exec();
 
     const piId = typeof existing.pi === 'object' && existing.pi ? existing.pi._id : existing.pi;
+    // Keep parent PI and sibling fulfillment tasks synced when owner updates priority
+    if (isOwner && isChangingPriority && piId) {
+      await Promise.all([
+        SalesOrderModel.findOneAndUpdate(
+          { _id: piId, removed: false },
+          { $set: { priority, updated: new Date() } }
+        ).exec(),
+        Model.updateMany(
+          { pi: piId, removed: false, status: { $ne: 'cancelled' } },
+          { $set: { priority, updated: new Date() } }
+        ).exec(),
+      ]);
+    }
     await syncPiProductionStatus(piId);
 
     const STATUS_CN: Record<string, string> = {
@@ -94,14 +128,22 @@ function modelController() {
       cancelled: '已取消',
     };
 
+    const PRIORITY_CN: Record<string, string> = {
+      urgent: '紧急',
+      high: '高优',
+      normal: '普通',
+      low: '低',
+    };
+
     await logActivity(req, {
       module: 'fulfillment',
-      action: status === 'ready' ? '标记生产/备货完成' : '更新跟单进度',
+      action: status === 'ready' ? '标记生产/备货完成' : priority && !status ? '调整跟单优先级' : '更新跟单进度',
       targetId: String(existing._id),
       piId: piId ? String(piId) : '',
       targetLabel: `${existing.taskNo} (${existing.itemName})`,
       detail: [
         status ? `状态→${STATUS_CN[String(status)] || status}` : '',
+        priority ? `优先级→${PRIORITY_CN[String(priority)] || priority}` : '',
         supplierName ? `供应商:${supplierName}` : '',
         purchasePriceCny ? `采购价:¥${purchasePriceCny}` : '',
         notes ? `备注:${notes}` : '',

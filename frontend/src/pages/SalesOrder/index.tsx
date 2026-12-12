@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSelector } from 'react-redux';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { selectCurrentAdmin } from '@/redux/auth/selectors';
 import {
   Card,
   Table,
@@ -40,6 +42,7 @@ import {
   DownOutlined,
   CarOutlined,
   NodeIndexOutlined,
+  FlagOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { tradeGet, tradePost, tradePatch, tradeDelete, tradeDownload } from '@/request/tradeApi';
@@ -66,6 +69,13 @@ const TASK_STATUS_TAG: Record<string, { label: string; color: string }> = {
   in_progress: { label: '生产/采购中', color: 'processing' },
   ready: { label: '已备齐完工', color: 'green' },
   cancelled: { label: '已取消', color: 'red' },
+};
+
+const PI_PRIORITY_META: Record<string, { label: string; color: string; weight: number }> = {
+  urgent: { label: '紧急', color: 'red', weight: 4 },
+  high: { label: '高优', color: 'orange', weight: 3 },
+  normal: { label: '普通', color: 'blue', weight: 2 },
+  low: { label: '低', color: 'default', weight: 1 },
 };
 
 function getPiStepIndex(pi: any): number {
@@ -95,6 +105,8 @@ function isActionHighlightPi(pi: any): boolean {
 
 export default function SalesOrderPI() {
   const navigate = useNavigate();
+  const currentAdmin: any = useSelector(selectCurrentAdmin);
+  const isOwner = (currentAdmin?.role || 'owner') === 'owner';
   const [searchParams, setSearchParams] = useSearchParams();
   const [list, setList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
@@ -276,6 +288,13 @@ export default function SalesOrderPI() {
     if (res?.success) fetchList();
   };
 
+  const handleChangePriority = async (pi: any, priority: string) => {
+    const res = await tradePost(`salesorder/priority/${pi._id}`, { priority });
+    if (res?.success) {
+      fetchList();
+    }
+  };
+
   const columns = [
     {
       title: 'PI No. / 版本',
@@ -331,6 +350,43 @@ export default function SalesOrderPI() {
           </Text>
         </div>
       ),
+    },
+    {
+      title: '订单优先级',
+      dataIndex: 'priority',
+      key: 'priority',
+      width: 120,
+      sorter: (a: any, b: any) =>
+        (PI_PRIORITY_META[a.priority || 'normal']?.weight ?? 2) -
+        (PI_PRIORITY_META[b.priority || 'normal']?.weight ?? 2),
+      render: (priority: string, r: any) => {
+        const val = priority || 'normal';
+        const pm = PI_PRIORITY_META[val] || PI_PRIORITY_META.normal;
+        const isClosed = ['shipped', 'delivered', 'cancelled'].includes(r.status);
+        if (isOwner && !isClosed) {
+          return (
+            <Select
+              size="small"
+              value={val}
+              style={{ width: 96 }}
+              onChange={(nextVal) => handleChangePriority(r, nextVal)}
+              options={[
+                { value: 'urgent', label: <Tag color="red" style={{ margin: 0 }}>紧急</Tag> },
+                { value: 'high', label: <Tag color="orange" style={{ margin: 0 }}>高优</Tag> },
+                { value: 'normal', label: <Tag color="blue" style={{ margin: 0 }}>普通</Tag> },
+                { value: 'low', label: <Tag color="default" style={{ margin: 0 }}>低</Tag> },
+              ]}
+            />
+          );
+        }
+        return (
+          <Tooltip title={isOwner ? '已完结订单' : '仅外贸经理可调整 PI 优先级'}>
+            <Tag color={pm.color} icon={<FlagOutlined />}>
+              {pm.label}
+            </Tag>
+          </Tooltip>
+        );
+      },
     },
     {
       title: '产品明细 & 采购来源',

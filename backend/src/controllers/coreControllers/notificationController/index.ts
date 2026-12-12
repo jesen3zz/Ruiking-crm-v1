@@ -103,18 +103,48 @@ const getMyNotifications = async (req: Request, res: Response) => {
           link: '/fulfillment',
           createdAt: (t.created || now).toISOString(),
         });
-      } else if (
+      }
+
+      // Independent shipping due countdown alert for BOTH pending & in_progress tasks (<= 3 days or overdue)
+      if (
         t.status !== 'ready' &&
+        t.status !== 'cancelled' &&
         t.expectedReadyDate &&
         new Date(t.expectedReadyDate) <= threeDaysLater
       ) {
-        const isOverdue = new Date(t.expectedReadyDate) < now;
+        const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const dueObj = new Date(t.expectedReadyDate);
+        const startOfDue = new Date(dueObj.getFullYear(), dueObj.getMonth(), dueObj.getDate()).getTime();
+        const daysLeft = Math.round((startOfDue - startOfToday) / (24 * 3600 * 1000));
+        const dueStr = dueObj.toISOString().slice(0, 10);
+
+        let countdownTitle = '';
+        let category = '3天内发货';
+        let level: 'error' | 'warning' = 'warning';
+        if (daysLeft < 0) {
+          countdownTitle = `发货已逾期 ${Math.abs(daysLeft)} 天：${piCode || t.taskNo}`;
+          category = '发货逾期';
+          level = 'error';
+        } else if (daysLeft === 0) {
+          countdownTitle = `今天发货！请立即核对出货：${piCode || t.taskNo}`;
+          category = '今日发货';
+          level = 'error';
+        } else if (daysLeft === 1) {
+          countdownTitle = `还有 1 天发货：${piCode || t.taskNo}`;
+          category = '明日发货';
+          level = 'error';
+        } else {
+          countdownTitle = `还有 ${daysLeft} 天发货：${piCode || t.taskNo}`;
+          category = `${daysLeft}天后发货`;
+          level = 'warning';
+        }
+
         items.push({
-          id: `ft-due-${t._id}-${new Date(t.expectedReadyDate).toISOString().slice(0, 10)}`,
-          level: isOverdue ? 'error' : 'warning',
-          category: isOverdue ? '交期逾期' : '交期临近',
-          title: `${isOverdue ? '跟单已逾期' : '跟单交期临近'}：${t.taskNo}`,
-          description: `${clientName} · ${t.itemName}（预计交期 ${new Date(t.expectedReadyDate).toISOString().slice(0, 10)}）`,
+          id: `ft-due-${t._id}-${dueStr}-${daysLeft}`,
+          level,
+          category,
+          title: countdownTitle,
+          description: `客户：${clientName}${salesName} · ${t.itemName} × ${t.quantity}（预计交期 ${dueStr}）`,
           link: '/fulfillment',
           createdAt: (t.updated || t.created || now).toISOString(),
         });

@@ -176,6 +176,9 @@ router
 router
   .route('/salesorder/followup/:id')
   .post(requireRoles('owner', 'sales'), catchErrors(piCtrl.addFollowUp));
+router
+  .route('/salesorder/priority/:id')
+  .post(requireRoles('owner'), catchErrors(piCtrl.updatePriority));
 router.route('/salesorder/mail').post(catchErrors(piCtrl.mail));
 
 // Custom routes for FulfillmentTask (跟单工作台)

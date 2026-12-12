@@ -109,6 +109,11 @@ const salesOrderSchema = new mongoose.Schema({
   shippingCarrier: { type: String, default: '' },
   shippedAt: Date,
   customerConfirmedAt: Date,
+  priority: {
+    type: String,
+    enum: ['urgent', 'high', 'normal', 'low'],
+    default: 'normal',
+  },
   status: {
     type: String,
     enum: [

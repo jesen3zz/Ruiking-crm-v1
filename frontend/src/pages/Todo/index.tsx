@@ -46,11 +46,18 @@ import { useRealtimeRefresh } from '@/realtime/tradeRealtime';
 
 const { Text } = Typography;
 
-const PRIORITY_META: Record<string, { label: string; color: string }> = {
-  low: { label: '低', color: 'default' },
-  normal: { label: '普通', color: 'blue' },
-  high: { label: '重要', color: 'orange' },
-  urgent: { label: '紧急', color: 'red' },
+const PRIORITY_META: Record<string, { label: string; color: string; weight: number }> = {
+  low: { label: '低', color: 'default', weight: 1 },
+  normal: { label: '普通', color: 'blue', weight: 2 },
+  high: { label: '重要', color: 'orange', weight: 3 },
+  urgent: { label: '紧急', color: 'red', weight: 4 },
+};
+
+const LEVEL_WEIGHT: Record<string, number> = {
+  error: 4,
+  warning: 3,
+  info: 2,
+  success: 1,
 };
 
 const STATUS_META: Record<string, { label: string; color: string }> = {
@@ -89,6 +96,12 @@ export default function MyTodoPage() {
   const [activeTab, setActiveTab] = useState('assigned');
   const [assigneeFilter, setAssigneeFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('open');
+  const [priorityFilter, setPriorityFilter] = useState<string>('');
+  const [sortMode, setSortMode] = useState<string>('smart');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<string>('all_history');
+  const [historySortMode, setHistorySortMode] = useState<string>('completed_desc');
+  const [bizSortMode, setBizSortMode] = useState<string>('level_desc');
+  const [bizCategoryFilter, setBizCategoryFilter] = useState<string>('');
   const [keyword, setKeyword] = useState('');
 
   // Manager create / edit task modal
@@ -243,6 +256,14 @@ export default function MyTodoPage() {
     }
   };
 
+  const handleReopenTask = async (task: any) => {
+    const res = await tradePost(`worktask/status/${task._id}`, {
+      status: 'in_progress',
+      note: '重新开启历史任务继续跟进',
+    });
+    if (res?.success) fetchAll();
+  };
+
   const handleDeleteTask = async (id: string) => {
     const res = await tradeDelete(`worktask/delete/${id}`);
     if (res?.success) fetchAll();
@@ -252,6 +273,7 @@ export default function MyTodoPage() {
     const now = Date.now();
     const openTasks = workTasks.filter((t) => ['pending', 'in_progress'].includes(t.status));
     const pendingTasks = workTasks.filter((t) => t.status === 'pending');
+    const historyTasks = workTasks.filter((t) => ['done', 'cancelled'].includes(t.status));
     const doneTasks = workTasks.filter((t) => t.status === 'done');
     const urgentOrOverdue = openTasks.filter(
       (t) =>
@@ -262,42 +284,129 @@ export default function MyTodoPage() {
       openCount: openTasks.length,
       pendingCount: pendingTasks.length,
       doneCount: doneTasks.length,
+      historyCount: historyTasks.length,
       urgentCount: urgentOrOverdue.length + bizTodos.filter((b) => b.level === 'error').length,
       bizCount: bizTodos.length,
     };
   }, [workTasks, bizTodos]);
 
+  const sortWorkTaskList = useCallback((list: any[], mode: string) => {
+    const now = Date.now();
+    const copy = [...list];
+    const getDueMs = (t: any) => (t.dueDate ? new Date(t.dueDate).getTime() : Number.MAX_SAFE_INTEGER);
+    const getCreatedMs = (t: any) => new Date(t.created || 0).getTime();
+    const getUpdatedMs = (t: any) => new Date(t.updated || t.created || 0).getTime();
+    const getCompletedMs = (t: any) => new Date(t.completedAt || t.updated || t.created || 0).getTime();
+    const getPriorityW = (t: any) => PRIORITY_META[t.priority]?.weight ?? 2;
+
+    return copy.sort((a, b) => {
+      if (mode === 'created_desc') return getCreatedMs(b) - getCreatedMs(a);
+      if (mode === 'created_asc') return getCreatedMs(a) - getCreatedMs(b);
+      if (mode === 'updated_desc') return getUpdatedMs(b) - getUpdatedMs(a);
+      if (mode === 'completed_desc') return getCompletedMs(b) - getCompletedMs(a);
+      if (mode === 'completed_asc') return getCompletedMs(a) - getCompletedMs(b);
+      if (mode === 'due_asc') {
+        const diff = getDueMs(a) - getDueMs(b);
+        return diff !== 0 ? diff : getPriorityW(b) - getPriorityW(a);
+      }
+      if (mode === 'priority_desc') {
+        const diff = getPriorityW(b) - getPriorityW(a);
+        return diff !== 0 ? diff : getDueMs(a) - getDueMs(b);
+      }
+      // smart: overdue/urgent first -> status (pending -> in_progress -> done -> cancelled) -> priority -> due -> updated
+      const aOpen = ['pending', 'in_progress'].includes(a.status);
+      const bOpen = ['pending', 'in_progress'].includes(b.status);
+      const aOverdue = aOpen && a.dueDate && new Date(a.dueDate).getTime() < now ? 1 : 0;
+      const bOverdue = bOpen && b.dueDate && new Date(b.dueDate).getTime() < now ? 1 : 0;
+      if (aOverdue !== bOverdue) return bOverdue - aOverdue;
+
+      const statusOrder: Record<string, number> = { pending: 0, in_progress: 1, done: 2, cancelled: 3 };
+      const sa = statusOrder[a.status] ?? 9;
+      const sb = statusOrder[b.status] ?? 9;
+      if (sa !== sb) return sa - sb;
+
+      const pw = getPriorityW(b) - getPriorityW(a);
+      if (pw !== 0) return pw;
+
+      const dueDiff = getDueMs(a) - getDueMs(b);
+      if (dueDiff !== 0) return dueDiff;
+
+      return getUpdatedMs(b) - getUpdatedMs(a);
+    });
+  }, []);
+
+  const matchCommonFilters = useCallback(
+    (t: any) => {
+      if (priorityFilter && (t.priority || 'normal') !== priorityFilter) return false;
+      if (isOwner && assigneeFilter) {
+        const aid = typeof t.assignee === 'object' ? t.assignee?._id : t.assignee;
+        if (String(aid || '') !== assigneeFilter) return false;
+      }
+      if (keyword.trim()) {
+        const kw = keyword.trim().toLowerCase();
+        const hit =
+          String(t.taskNo || '').toLowerCase().includes(kw) ||
+          String(t.title || '').toLowerCase().includes(kw) ||
+          String(t.description || '').toLowerCase().includes(kw) ||
+          String(t.completionNote || '').toLowerCase().includes(kw) ||
+          String(t.assignee?.name || '').toLowerCase().includes(kw) ||
+          String(t.assignedBy?.name || '').toLowerCase().includes(kw) ||
+          String(t.relatedClient?.name || '').toLowerCase().includes(kw) ||
+          String(t.relatedPi?.piCode || '').toLowerCase().includes(kw);
+        if (!hit) return false;
+      }
+      return true;
+    },
+    [priorityFilter, isOwner, assigneeFilter, keyword]
+  );
+
   const filteredTasks = useMemo(() => {
-    return workTasks
-      .filter((t) => {
-        if (statusFilter === 'open' && !['pending', 'in_progress'].includes(t.status)) return false;
-        if (statusFilter === 'done' && t.status !== 'done') return false;
-        if (statusFilter === 'pending' && t.status !== 'pending') return false;
-        if (isOwner && assigneeFilter) {
-          const aid = typeof t.assignee === 'object' ? t.assignee?._id : t.assignee;
-          if (String(aid || '') !== assigneeFilter) return false;
-        }
-        if (keyword.trim()) {
-          const kw = keyword.trim().toLowerCase();
-          const hit =
-            String(t.taskNo || '').toLowerCase().includes(kw) ||
-            String(t.title || '').toLowerCase().includes(kw) ||
-            String(t.description || '').toLowerCase().includes(kw) ||
-            String(t.assignee?.name || '').toLowerCase().includes(kw) ||
-            String(t.relatedClient?.name || '').toLowerCase().includes(kw) ||
-            String(t.relatedPi?.piCode || '').toLowerCase().includes(kw);
-          if (!hit) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const order: Record<string, number> = { pending: 0, in_progress: 1, done: 2, cancelled: 3 };
-        const oa = order[a.status] ?? 9;
-        const ob = order[b.status] ?? 9;
-        if (oa !== ob) return oa - ob;
-        return new Date(b.updated || b.created || 0).getTime() - new Date(a.updated || a.created || 0).getTime();
-      });
-  }, [workTasks, statusFilter, assigneeFilter, isOwner, keyword]);
+    const base = workTasks.filter((t) => {
+      if (statusFilter === 'open' && !['pending', 'in_progress'].includes(t.status)) return false;
+      if (statusFilter === 'pending' && t.status !== 'pending') return false;
+      if (statusFilter === 'in_progress' && t.status !== 'in_progress') return false;
+      return matchCommonFilters(t);
+    });
+    return sortWorkTaskList(base, sortMode);
+  }, [workTasks, statusFilter, matchCommonFilters, sortWorkTaskList, sortMode]);
+
+  const filteredHistoryTasks = useMemo(() => {
+    const base = workTasks.filter((t) => {
+      if (!['done', 'cancelled'].includes(t.status)) return false;
+      if (historyStatusFilter === 'done' && t.status !== 'done') return false;
+      if (historyStatusFilter === 'cancelled' && t.status !== 'cancelled') return false;
+      return matchCommonFilters(t);
+    });
+    return sortWorkTaskList(base, historySortMode);
+  }, [workTasks, historyStatusFilter, matchCommonFilters, sortWorkTaskList, historySortMode]);
+
+  const bizCategories = useMemo(
+    () => Array.from(new Set(bizTodos.map((b) => b.category).filter(Boolean))),
+    [bizTodos]
+  );
+
+  const filteredBizTodos = useMemo(() => {
+    const list = bizTodos.filter((b) => {
+      if (bizCategoryFilter && b.category !== bizCategoryFilter) return false;
+      if (keyword.trim()) {
+        const kw = keyword.trim().toLowerCase();
+        const hit =
+          String(b.title || '').toLowerCase().includes(kw) ||
+          String(b.description || '').toLowerCase().includes(kw) ||
+          String(b.category || '').toLowerCase().includes(kw);
+        if (!hit) return false;
+      }
+      return true;
+    });
+    return [...list].sort((a, b) => {
+      const ta = new Date(a.createdAt || 0).getTime();
+      const tb = new Date(b.createdAt || 0).getTime();
+      if (bizSortMode === 'time_desc') return tb - ta;
+      if (bizSortMode === 'time_asc') return ta - tb;
+      const ld = (LEVEL_WEIGHT[b.level] || 0) - (LEVEL_WEIGHT[a.level] || 0);
+      return ld !== 0 ? ld : tb - ta;
+    });
+  }, [bizTodos, bizCategoryFilter, keyword, bizSortMode]);
 
   const taskColumns = [
     {
@@ -390,9 +499,12 @@ export default function MyTodoPage() {
       ),
     },
     {
-      title: '状态 / 截止时间',
+      title: '状态 / 时间节点',
       key: 'status',
-      width: 155,
+      width: 195,
+      sorter: (a: any, b: any) =>
+        new Date(a.dueDate || a.created || 0).getTime() -
+        new Date(b.dueDate || b.created || 0).getTime(),
       render: (_: any, r: any) => {
         const sm = STATUS_META[r.status] || { label: r.status, color: 'default' };
         const isOverdue =
@@ -400,23 +512,28 @@ export default function MyTodoPage() {
           ['pending', 'in_progress'].includes(r.status) &&
           dayjs(r.dueDate).endOf('day').isBefore(dayjs());
         return (
-          <div>
-            <Tag color={sm.color}>{sm.label}</Tag>
+          <div style={{ fontSize: 12 }}>
+            <Space size={4} wrap>
+              <Tag color={sm.color} style={{ margin: 0 }}>{sm.label}</Tag>
+              {isOverdue && (
+                <Tag color="red" style={{ margin: 0 }}>
+                  已逾期
+                </Tag>
+              )}
+            </Space>
+            {r.created && (
+              <div style={{ color: 'var(--rk-text-secondary, #888)', marginTop: 4 }}>
+                指派：{dayjs(r.created).format('YYYY-MM-DD HH:mm')}
+              </div>
+            )}
             {r.dueDate && (
-              <div style={{ fontSize: 12, marginTop: 4 }}>
+              <div style={{ marginTop: 2, color: isOverdue ? '#ff4d4f' : undefined, fontWeight: isOverdue ? 600 : undefined }}>
                 截止：{dayjs(r.dueDate).format('YYYY-MM-DD')}
-                {isOverdue && (
-                  <div>
-                    <Tag color="red" style={{ marginTop: 2 }}>
-                      已逾期
-                    </Tag>
-                  </div>
-                )}
               </div>
             )}
             {r.completedAt && (
               <div style={{ fontSize: 11, color: '#52c41a', marginTop: 2 }}>
-                完成于 {dayjs(r.completedAt).format('MM-DD HH:mm')}
+                完成：{dayjs(r.completedAt).format('YYYY-MM-DD HH:mm')}
               </div>
             )}
           </div>
@@ -457,6 +574,11 @@ export default function MyTodoPage() {
               >
                 汇报 / 完成
               </Button>
+            )}
+            {!isOpen && isOwner && (
+              <Popconfirm title="确定重新开启该历史任务？" onConfirm={() => handleReopenTask(r)}>
+                <Button size="small">重开任务</Button>
+              </Popconfirm>
             )}
             <Button
               size="small"
@@ -507,8 +629,10 @@ export default function MyTodoPage() {
     {
       title: '时间',
       dataIndex: 'createdAt',
-      width: 140,
-      render: (d: string) => (d ? dayjs(d).format('MM-DD HH:mm') : '-'),
+      width: 150,
+      sorter: (a: any, b: any) =>
+        new Date(a.createdAt || 0).getTime() - new Date(b.createdAt || 0).getTime(),
+      render: (d: string) => (d ? dayjs(d).format('YYYY-MM-DD HH:mm') : '-'),
     },
     {
       title: '操作',
@@ -549,7 +673,7 @@ export default function MyTodoPage() {
               value={stats.openCount}
               suffix="项"
               prefix={<SendOutlined style={{ color: '#fa8c16' }} />}
-              valueStyle={{ color: '#fa8c16', fontWeight: 700 }}
+              styles={{ content: { color: '#fa8c16', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -560,7 +684,7 @@ export default function MyTodoPage() {
               value={stats.bizCount}
               suffix="项"
               prefix={<ClockCircleOutlined style={{ color: '#14b8a6' }} />}
-              valueStyle={{ color: '#14b8a6', fontWeight: 700 }}
+              styles={{ content: { color: '#14b8a6', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -577,7 +701,7 @@ export default function MyTodoPage() {
               value={stats.urgentCount}
               suffix="项"
               prefix={<ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />}
-              valueStyle={{ color: '#ff4d4f', fontWeight: 700 }}
+              styles={{ content: { color: '#ff4d4f', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -586,16 +710,15 @@ export default function MyTodoPage() {
             size="small"
             hoverable
             onClick={() => {
-              setActiveTab('assigned');
-              setStatusFilter('done');
+              setActiveTab('history');
             }}
           >
             <Statistic
-              title="已完成指派任务"
-              value={stats.doneCount}
+              title="历史任务（已完成/取消）"
+              value={stats.historyCount}
               suffix="项"
               prefix={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
-              valueStyle={{ color: '#52c41a', fontWeight: 700 }}
+              styles={{ content: { color: '#52c41a', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -629,7 +752,7 @@ export default function MyTodoPage() {
           type="info"
           showIcon
           style={{ marginBottom: 14 }}
-          message="所有外贸经理指派的任务都会实时推送提醒给对应业务员或跟单员，并且每一次指派、转派、接收、汇报与完成都会自动写入【任务溯源时间轴】及全站【操作日志】。"
+          title="所有外贸经理指派的任务都会实时推送提醒给对应业务员或跟单员，每一次指派、转派、接收、汇报与完成都会自动写入【任务溯源时间轴】及全站【操作日志】；已完结或取消的任务自动归档至【历史任务】。"
         />
 
         <Tabs
@@ -641,7 +764,7 @@ export default function MyTodoPage() {
               label: (
                 <Badge count={stats.openCount} offset={[8, 0]} size="small" color="#fa8c16">
                   <span style={{ fontWeight: 600 }}>
-                    {isOwner ? '经理指派任务追踪' : '经理指派给我的任务'}
+                    {isOwner ? '进行中指派任务' : '经理指派给我的任务'}
                   </span>
                 </Badge>
               ),
@@ -651,19 +774,44 @@ export default function MyTodoPage() {
                     <Input.Search
                       allowClear
                       placeholder="搜任务编号 / 标题 / 执行人 / 客户 / PI..."
-                      style={{ width: 260 }}
+                      style={{ width: 250 }}
                       value={keyword}
                       onChange={(e) => setKeyword(e.target.value)}
                     />
                     <Select
-                      style={{ width: 150 }}
+                      style={{ width: 155 }}
                       value={statusFilter}
                       onChange={setStatusFilter}
                       options={[
-                        { value: 'open', label: '待处理（待接收+进行中）' },
+                        { value: 'open', label: '全部进行中' },
                         { value: 'pending', label: '仅看新指派（待接收）' },
-                        { value: 'done', label: '已完成' },
-                        { value: 'all', label: '全部状态' },
+                        { value: 'in_progress', label: '仅看处理中' },
+                      ]}
+                    />
+                    <Select
+                      allowClear
+                      placeholder="按优先级筛选"
+                      style={{ width: 135 }}
+                      value={priorityFilter || undefined}
+                      onChange={(v) => setPriorityFilter(v || '')}
+                      options={[
+                        { value: 'urgent', label: '紧急' },
+                        { value: 'high', label: '重要' },
+                        { value: 'normal', label: '普通' },
+                        { value: 'low', label: '低' },
+                      ]}
+                    />
+                    <Select
+                      style={{ width: 195 }}
+                      value={sortMode}
+                      onChange={setSortMode}
+                      options={[
+                        { value: 'smart', label: '排序：智能优先（逾期/紧急）' },
+                        { value: 'due_asc', label: '排序：截止时间（最近优先）' },
+                        { value: 'created_desc', label: '排序：创建时间（最新优先）' },
+                        { value: 'created_asc', label: '排序：创建时间（最早优先）' },
+                        { value: 'updated_desc', label: '排序：最近更新优先' },
+                        { value: 'priority_desc', label: '排序：优先级（紧急→低）' },
                       ]}
                     />
                     {isOwner && (
@@ -697,10 +845,10 @@ export default function MyTodoPage() {
                       return '';
                     }}
                     pagination={{ pageSize: 10 }}
-                    scroll={{ x: 1120 }}
+                    scroll={{ x: 1160 }}
                     locale={{
                       emptyText: (
-                        <Empty description={isOwner ? '暂无指派任务，点击右上角指派第一条任务' : '暂无经理指派的待办任务'} />
+                        <Empty description={isOwner ? '暂无进行中的指派任务，点击右上角指派新任务' : '暂无经理指派的待办任务'} />
                       ),
                     }}
                   />
@@ -715,22 +863,132 @@ export default function MyTodoPage() {
                 </Badge>
               ),
               children: (
-                <Table
-                  rowKey="id"
-                  loading={loading}
-                  columns={bizColumns}
-                  dataSource={bizTodos}
-                  rowClassName={(r: any) =>
-                    r.level === 'error'
-                      ? 'row-highlight-alert-task'
-                      : r.level === 'warning'
-                      ? 'row-highlight-new-task'
-                      : ''
-                  }
-                  pagination={{ pageSize: 12 }}
-                  scroll={{ x: 860 }}
-                  locale={{ emptyText: <Empty description="当前暂无待处理的系统业务事项" /> }}
-                />
+                <>
+                  <Space wrap style={{ marginBottom: 12 }}>
+                    <Input.Search
+                      allowClear
+                      placeholder="搜业务待办标题 / 客户 / PI / 详情..."
+                      style={{ width: 260 }}
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                    />
+                    <Select
+                      allowClear
+                      placeholder="按待办类型筛选"
+                      style={{ width: 160 }}
+                      value={bizCategoryFilter || undefined}
+                      onChange={(v) => setBizCategoryFilter(v || '')}
+                      options={bizCategories.map((c) => ({ value: c, label: c }))}
+                    />
+                    <Select
+                      style={{ width: 195 }}
+                      value={bizSortMode}
+                      onChange={setBizSortMode}
+                      options={[
+                        { value: 'level_desc', label: '排序：紧急程度优先' },
+                        { value: 'time_desc', label: '排序：时间（最新优先）' },
+                        { value: 'time_asc', label: '排序：时间（最早优先）' },
+                      ]}
+                    />
+                  </Space>
+                  <Table
+                    rowKey="id"
+                    loading={loading}
+                    columns={bizColumns}
+                    dataSource={filteredBizTodos}
+                    rowClassName={(r: any) =>
+                      r.level === 'error'
+                        ? 'row-highlight-alert-task'
+                        : r.level === 'warning'
+                        ? 'row-highlight-new-task'
+                        : ''
+                    }
+                    pagination={{ pageSize: 12 }}
+                    scroll={{ x: 860 }}
+                    locale={{ emptyText: <Empty description="当前暂无待处理的系统业务事项" /> }}
+                  />
+                </>
+              ),
+            },
+            {
+              key: 'history',
+              label: (
+                <span>
+                  <HistoryOutlined style={{ marginRight: 4 }} />
+                  历史任务（{stats.historyCount}）
+                </span>
+              ),
+              children: (
+                <>
+                  <Space wrap style={{ marginBottom: 12 }}>
+                    <Input.Search
+                      allowClear
+                      placeholder="搜历史任务编号 / 标题 / 反馈 / 客户 / PI..."
+                      style={{ width: 260 }}
+                      value={keyword}
+                      onChange={(e) => setKeyword(e.target.value)}
+                    />
+                    <Select
+                      style={{ width: 145 }}
+                      value={historyStatusFilter}
+                      onChange={setHistoryStatusFilter}
+                      options={[
+                        { value: 'all_history', label: '全部历史任务' },
+                        { value: 'done', label: '仅看已完成' },
+                        { value: 'cancelled', label: '仅看已取消' },
+                      ]}
+                    />
+                    <Select
+                      allowClear
+                      placeholder="按优先级筛选"
+                      style={{ width: 135 }}
+                      value={priorityFilter || undefined}
+                      onChange={(v) => setPriorityFilter(v || '')}
+                      options={[
+                        { value: 'urgent', label: '紧急' },
+                        { value: 'high', label: '重要' },
+                        { value: 'normal', label: '普通' },
+                        { value: 'low', label: '低' },
+                      ]}
+                    />
+                    <Select
+                      style={{ width: 195 }}
+                      value={historySortMode}
+                      onChange={setHistorySortMode}
+                      options={[
+                        { value: 'completed_desc', label: '排序：完成时间（最新优先）' },
+                        { value: 'completed_asc', label: '排序：完成时间（最早优先）' },
+                        { value: 'created_desc', label: '排序：创建时间（最新优先）' },
+                        { value: 'created_asc', label: '排序：创建时间（最早优先）' },
+                        { value: 'priority_desc', label: '排序：优先级（紧急→低）' },
+                      ]}
+                    />
+                    {isOwner && (
+                      <Select
+                        allowClear
+                        placeholder="按执行人筛选（全部）"
+                        style={{ width: 185 }}
+                        value={assigneeFilter || undefined}
+                        onChange={(v) => setAssigneeFilter(v || '')}
+                        options={teamUsers.map((u: any) => ({
+                          value: u._id,
+                          label: `${u.name} (${ROLE_META[u.role]?.label || u.role})`,
+                        }))}
+                      />
+                    )}
+                  </Space>
+                  <Table
+                    rowKey="_id"
+                    loading={loading}
+                    columns={taskColumns}
+                    dataSource={filteredHistoryTasks}
+                    pagination={{ pageSize: 10 }}
+                    scroll={{ x: 1160 }}
+                    locale={{
+                      emptyText: <Empty description="暂无已完成或已取消的历史任务记录" />,
+                    }}
+                  />
+                </>
               ),
             },
           ]}
@@ -741,6 +999,7 @@ export default function MyTodoPage() {
       <Modal
         title={taskModal.editing ? `编辑 / 转派任务 (${taskModal.editing.taskNo})` : '外贸经理指派新任务'}
         open={taskModal.open}
+        forceRender
         onCancel={() => setTaskModal({ open: false, editing: null })}
         onOk={handleSaveTask}
         confirmLoading={savingTask}
@@ -831,6 +1090,7 @@ export default function MyTodoPage() {
       <Modal
         title={`汇报进度 / 完成任务：${progressModal.task?.taskNo || ''}`}
         open={progressModal.open}
+        forceRender
         onCancel={() => setProgressModal({ open: false, task: null, targetStatus: 'done' })}
         onOk={handleSubmitProgress}
         confirmLoading={savingProgress}
@@ -868,7 +1128,7 @@ export default function MyTodoPage() {
         }
         open={historyDrawer.open}
         onClose={() => setHistoryDrawer({ open: false, task: null })}
-        width={560}
+        size={560}
       >
         {historyDrawer.task && (
           <>

@@ -182,6 +182,7 @@ const syncFulfillmentTasksForPI = async (piDoc: any, isRevision = false) => {
         unitPriceUsd: item.price,
         expectedReadyDate: piDoc.expiredDate,
         status: 'pending',
+        priority: piDoc.priority || 'normal',
         changeAlert: isRevision ? 'added' : 'none',
         changeDetail: isRevision ? `PI V${piDoc.version} 新增产品，数量 ${item.quantity}` : '',
       }).save();
@@ -198,6 +199,7 @@ const syncFulfillmentTasksForPI = async (piDoc: any, isRevision = false) => {
         if (item.purchasePriceRmb) existing.purchasePriceCny = Number(item.purchasePriceRmb);
         existing.unitPriceUsd = item.price;
         existing.piVersion = piDoc.version || 1;
+        existing.priority = piDoc.priority || existing.priority || 'normal';
         existing.changeAlert = 'qty_changed';
         existing.changeDetail = `PI V${piDoc.version} 变更：数量 ${oldQty} → ${item.quantity}`;
         existing.updated = new Date();
@@ -950,6 +952,74 @@ function modelController() {
       success: true,
       result,
       message: 'PI 跟进记录已保存',
+    });
+  };
+
+  methods.updatePriority = async (req: Request, res: Response) => {
+    const admin = (req as AuthenticatedRequest).admin as any;
+    if (admin?.role !== 'owner') {
+      return res.status(403).json({
+        success: false,
+        result: null,
+        message: '仅外贸经理有权调整 PI 订单优先级',
+      });
+    }
+
+    const { priority } = req.body || {};
+    if (!['urgent', 'high', 'normal', 'low'].includes(String(priority))) {
+      return res.status(400).json({
+        success: false,
+        result: null,
+        message: '无效的优先级（仅支持 urgent / high / normal / low）',
+      });
+    }
+
+    const pi: any = await Model.findOneAndUpdate(
+      { _id: req.params.id, removed: false },
+      { $set: { priority, updated: new Date() } },
+      { new: true }
+    ).exec();
+
+    if (!pi) {
+      return res.status(404).json({ success: false, result: null, message: '未找到该 PI 订单' });
+    }
+
+    const FulfillmentTask = mongoose.model('FulfillmentTask');
+    await FulfillmentTask.updateMany(
+      { pi: pi._id, removed: false, status: { $ne: 'cancelled' } },
+      { $set: { priority, updated: new Date() } }
+    ).exec();
+
+    const PRIORITY_CN: Record<string, string> = {
+      urgent: '紧急',
+      high: '高优',
+      normal: '普通',
+      low: '低',
+    };
+    const piCode = pi.piCode || `PI-${pi.year}-${String(pi.number).padStart(4, '0')}`;
+    const clientName = typeof pi.client === 'object' && pi.client ? pi.client.name || '' : '';
+    const salesOwnerId = resolveRef(pi.createdBy);
+
+    await logActivity(req, {
+      module: 'pi',
+      action: '外贸经理调整 PI 优先级',
+      targetId: String(pi._id),
+      piId: String(pi._id),
+      targetLabel: piCode,
+      detail: `${clientName ? `客户：${clientName} · ` : ''}优先级调整为「${PRIORITY_CN[String(priority)]}」（已同步至跟单工作台）`,
+      notify: {
+        title: `订单优先级变更：${piCode} → ${PRIORITY_CN[String(priority)]}`,
+        level: priority === 'urgent' ? 'error' : priority === 'high' ? 'warning' : 'info',
+        link: '/fulfillment',
+        targetRoles: ['owner', 'merchandiser', 'sales'],
+        targetUserIds: salesOwnerId ? [String(salesOwnerId)] : [],
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      result: pi,
+      message: `PI 优先级已更新为「${PRIORITY_CN[String(priority)]}」并同步至跟单端`,
     });
   };
 

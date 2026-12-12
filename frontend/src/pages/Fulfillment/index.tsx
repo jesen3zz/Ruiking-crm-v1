@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { useSelector } from 'react-redux';
 import { useNavigate } from 'react-router-dom';
 import {
@@ -39,6 +39,8 @@ import {
   ToolOutlined,
   ShopOutlined,
   ContainerOutlined,
+  UserOutlined,
+  FlagOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { selectCurrentAdmin } from '@/redux/auth/selectors';
@@ -54,16 +56,94 @@ const TASK_STATUS: Record<string, { label: string; color: string }> = {
   cancelled: { label: '已取消', color: 'red' },
 };
 
+const PRIORITY_META: Record<string, { label: string; color: string; weight: number }> = {
+  urgent: { label: '紧急', color: 'red', weight: 4 },
+  high: { label: '高优', color: 'orange', weight: 3 },
+  normal: { label: '普通', color: 'blue', weight: 2 },
+  low: { label: '低', color: 'default', weight: 1 },
+};
+
+const ORDER_ACCENT_PALETTE = [
+  '#14b8a6',
+  '#3b82f6',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#10b981',
+  '#f97316',
+  '#06b6d4',
+];
+
+function getPiCode(r: any): string {
+  if (!r?.pi) return '';
+  if (typeof r.pi === 'object') {
+    return r.pi.piCode || `PI-${r.pi.year || ''}-${String(r.pi.number || 0).padStart(4, '0')}`;
+  }
+  return r.piNumber ? `PI-${String(r.piNumber).padStart(4, '0')}` : '';
+}
+
+function getPiId(r: any): string {
+  if (!r?.pi) return '';
+  return typeof r.pi === 'object' ? String(r.pi._id || '') : String(r.pi);
+}
+
+function getSalesOwnerName(r: any): string {
+  return (
+    r?.salesOwner?.name ||
+    r?.pi?.createdBy?.name ||
+    r?.client?.assigned?.name ||
+    r?.client?.createdBy?.name ||
+    ''
+  );
+}
+
+function getSalesOwnerId(r: any): string {
+  const so = r?.salesOwner || r?.pi?.createdBy || r?.client?.assigned || r?.client?.createdBy;
+  if (!so) return '';
+  return typeof so === 'object' ? String(so._id || '') : String(so);
+}
+
+function getClientDisplayName(r: any): string {
+  return r?.clientName || r?.client?.name || r?.pi?.client?.name || '-';
+}
+
+function getClientCountry(r: any): string {
+  return r?.client?.country || r?.pi?.client?.country || '';
+}
+
+function getDueDaysLeft(r: any): number | null {
+  if (!r?.expectedReadyDate) return null;
+  return dayjs(r.expectedReadyDate).startOf('day').diff(dayjs().startOf('day'), 'day');
+}
+
+function getEffectivePriority(r: any): string {
+  return r?.priority || r?.pi?.priority || 'normal';
+}
+
+function getPiAccentColor(key: string): string {
+  if (!key) return '#94a3b8';
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) {
+    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+  }
+  return ORDER_ACCENT_PALETTE[hash % ORDER_ACCENT_PALETTE.length];
+}
+
 export default function FulfillmentWorkbench() {
   const navigate = useNavigate();
   const currentAdmin: any = useSelector(selectCurrentAdmin);
   const role: string = currentAdmin?.role || 'owner';
+  const isOwner = role === 'owner';
   const canOperate = role === 'owner' || role === 'merchandiser';
 
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [salesFilter, setSalesFilter] = useState<string>('');
+  const [piFilter, setPiFilter] = useState<string>('');
+  const [priorityFilter, setPriorityFilter] = useState<string>('');
+  const [sortMode, setSortMode] = useState<string>('due_first');
 
   const [editModal, setEditModal] = useState<{ open: boolean; task: any }>({
     open: false,
@@ -104,6 +184,15 @@ export default function FulfillmentWorkbench() {
     if (res?.success) fetchTasks();
   };
 
+  const handleQuickPriority = async (task: any, priority: string) => {
+    if (!isOwner) return;
+    const piId = getPiId(task);
+    const res = piId
+      ? await tradePost(`salesorder/priority/${piId}`, { priority })
+      : await tradePatch(`fulfillmenttask/update/${task._id}`, { priority });
+    if (res?.success) fetchTasks();
+  };
+
   const handleAckChange = async (task: any) => {
     const res = await tradePost(`fulfillmenttask/ack-change/${task._id}`);
     if (res?.success) fetchTasks();
@@ -112,6 +201,7 @@ export default function FulfillmentWorkbench() {
   const openEdit = (task: any) => {
     form.setFieldsValue({
       supplyType: task.supplyType || 'self_produced',
+      priority: getEffectivePriority(task),
       supplierName: task.supplierName || '',
       purchasePriceCny: task.purchasePriceCny || 0,
       expectedReadyDate: task.expectedReadyDate ? dayjs(task.expectedReadyDate) : null,
@@ -123,10 +213,14 @@ export default function FulfillmentWorkbench() {
 
   const handleSaveTask = async () => {
     const values = await form.validateFields();
-    const res = await tradePatch(`fulfillmenttask/update/${editModal.task._id}`, {
+    const payload: Record<string, any> = {
       ...values,
       expectedReadyDate: values.expectedReadyDate ? values.expectedReadyDate.toISOString() : undefined,
-    });
+    };
+    if (!isOwner) {
+      delete payload.priority;
+    }
+    const res = await tradePatch(`fulfillmenttask/update/${editModal.task._id}`, payload);
     if (res?.success) {
       setEditModal({ open: false, task: null });
       fetchTasks();
@@ -183,16 +277,77 @@ export default function FulfillmentWorkbench() {
     (t) => t.supplyType === 'outsourced' && t.status !== 'ready' && t.status !== 'cancelled'
   ).length;
 
-  const getTaskPriority = (t: any) => {
-    if (t.changeAlert && t.changeAlert !== 'none' && t.status !== 'cancelled') return 0;
-    if (t.status === 'pending') return 1;
-    if (t.status === 'in_progress') return 2;
-    if (t.status === 'ready') return 3;
-    return 4;
+  const dueAlertStats = useMemo(() => {
+    let overdue = 0;
+    let within1Day = 0; // today or tomorrow (0..1 days)
+    let within3Days = 0; // 2..3 days
+    for (const t of tasks) {
+      if (t.status === 'ready' || t.status === 'cancelled') continue;
+      const d = getDueDaysLeft(t);
+      if (d === null) continue;
+      if (d < 0) overdue += 1;
+      else if (d <= 1) within1Day += 1;
+      else if (d <= 3) within3Days += 1;
+    }
+    return { overdue, within1Day, within3Days, total: overdue + within1Day + within3Days };
+  }, [tasks]);
+
+  const piItemCountMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const t of tasks) {
+      if (t.status === 'cancelled') continue;
+      const key = getPiId(t) || getPiCode(t);
+      if (key) map.set(key, (map.get(key) || 0) + 1);
+    }
+    return map;
+  }, [tasks]);
+
+  const salesOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tasks) {
+      const id = getSalesOwnerId(t);
+      const name = getSalesOwnerName(t);
+      if (id && name) map.set(id, name);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [tasks]);
+
+  const piOrderOptions = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of tasks) {
+      const key = getPiId(t) || getPiCode(t);
+      if (!key || map.has(key)) continue;
+      const piCode = getPiCode(t) || '未关联PI';
+      const client = getClientDisplayName(t);
+      const sales = getSalesOwnerName(t);
+      const cnt = piItemCountMap.get(key) || 1;
+      map.set(key, `${piCode} · ${client}${sales ? `（业务：${sales}）` : ''} [${cnt}项]`);
+    }
+    return Array.from(map.entries()).map(([value, label]) => ({ value, label }));
+  }, [tasks, piItemCountMap]);
+
+  const getEffectiveUrgency = (t: any) => {
+    const isClosed = t.status === 'ready' || t.status === 'cancelled';
+    if (isClosed) return t.status === 'ready' ? 10 : 0;
+    let score = (PRIORITY_META[getEffectivePriority(t)]?.weight ?? 2) * 100;
+    if (t.changeAlert && t.changeAlert !== 'none') score += 1000;
+    const daysLeft = getDueDaysLeft(t);
+    if (daysLeft !== null) {
+      if (daysLeft < 0) score += 800;
+      else if (daysLeft <= 1) score += 650;
+      else if (daysLeft <= 3) score += 350;
+    }
+    if (t.status === 'pending') score += 50;
+    return score;
   };
 
-  const filteredTasks = tasks
-    .filter((t) => {
+  const filteredTasks = useMemo(() => {
+    const list = tasks.filter((t) => {
+      if (activeTab === 'due_soon') {
+        if (t.status === 'ready' || t.status === 'cancelled') return false;
+        const d = getDueDaysLeft(t);
+        if (d === null || d > 3) return false;
+      }
       if (activeTab === 'new_pending' && t.status !== 'pending') return false;
       if (activeTab === 'in_progress' && t.status !== 'in_progress') return false;
       if (
@@ -209,67 +364,201 @@ export default function FulfillmentWorkbench() {
       }
       if (activeTab === 'alerts' && !(t.changeAlert && t.changeAlert !== 'none')) return false;
       if (activeTab === 'ready' && t.status !== 'ready') return false;
+      if (salesFilter && getSalesOwnerId(t) !== salesFilter) return false;
+      if (piFilter) {
+        const key = getPiId(t) || getPiCode(t);
+        if (key !== piFilter) return false;
+      }
+      if (priorityFilter && getEffectivePriority(t) !== priorityFilter) return false;
       if (searchKeyword.trim()) {
         const kw = searchKeyword.trim().toLowerCase();
-        const piCode = t.pi ? (t.pi.piCode || `PI-${t.pi.year}-${t.pi.number}`).toLowerCase() : '';
+        const piCode = getPiCode(t).toLowerCase();
         const match =
           String(t.taskNo || '').toLowerCase().includes(kw) ||
           piCode.includes(kw) ||
-          String(t.clientName || t.client?.name || '').toLowerCase().includes(kw) ||
-          String(t.salesOwner?.name || '').toLowerCase().includes(kw) ||
+          getClientDisplayName(t).toLowerCase().includes(kw) ||
+          getClientCountry(t).toLowerCase().includes(kw) ||
+          getSalesOwnerName(t).toLowerCase().includes(kw) ||
           String(t.itemName || '').toLowerCase().includes(kw) ||
           String(t.supplierName || '').toLowerCase().includes(kw) ||
           String(t.notes || '').toLowerCase().includes(kw);
         if (!match) return false;
       }
       return true;
-    })
-    .sort((a, b) => {
-      const pa = getTaskPriority(a);
-      const pb = getTaskPriority(b);
-      if (pa !== pb) return pa - pb;
-      return new Date(b.created || 0).getTime() - new Date(a.created || 0).getTime();
     });
+
+    const getDueMs = (t: any) =>
+      t.expectedReadyDate ? new Date(t.expectedReadyDate).getTime() : Number.MAX_SAFE_INTEGER;
+    const getCreatedMs = (t: any) => new Date(t.created || 0).getTime();
+    const getPrioW = (t: any) => PRIORITY_META[getEffectivePriority(t)]?.weight ?? 2;
+
+    return [...list].sort((a, b) => {
+      if (sortMode === 'created_desc') return getCreatedMs(b) - getCreatedMs(a);
+      if (sortMode === 'created_asc') return getCreatedMs(a) - getCreatedMs(b);
+      if (sortMode === 'due_first') {
+        // Active tasks first, strictly ordered by closest shipping deadline -> manager priority -> newest push
+        const aClosed = a.status === 'ready' || a.status === 'cancelled' ? 1 : 0;
+        const bClosed = b.status === 'ready' || b.status === 'cancelled' ? 1 : 0;
+        if (aClosed !== bClosed) return aClosed - bClosed;
+        const dueDiff = getDueMs(a) - getDueMs(b);
+        if (dueDiff !== 0) return dueDiff;
+        const pDiff = getPrioW(b) - getPrioW(a);
+        if (pDiff !== 0) return pDiff;
+        return getCreatedMs(b) - getCreatedMs(a);
+      }
+      if (sortMode === 'priority_desc') {
+        const aClosed = a.status === 'ready' || a.status === 'cancelled' ? 1 : 0;
+        const bClosed = b.status === 'ready' || b.status === 'cancelled' ? 1 : 0;
+        if (aClosed !== bClosed) return aClosed - bClosed;
+        const diff = getPrioW(b) - getPrioW(a);
+        return diff !== 0 ? diff : getDueMs(a) - getDueMs(b);
+      }
+      if (sortMode === 'pi_group') {
+        const pa = getPiCode(a);
+        const pb = getPiCode(b);
+        const cmp = pb.localeCompare(pa);
+        if (cmp !== 0) return cmp;
+        return String(a.taskNo || '').localeCompare(String(b.taskNo || ''));
+      }
+      // smart: PI alert -> overdue/<=1d -> manager priority -> near due -> pending -> newest push
+      const diff = getEffectiveUrgency(b) - getEffectiveUrgency(a);
+      if (diff !== 0) return diff;
+      const dueDiff = getDueMs(a) - getDueMs(b);
+      if (dueDiff !== 0) return dueDiff;
+      return getCreatedMs(b) - getCreatedMs(a);
+    });
+  }, [tasks, activeTab, salesFilter, piFilter, priorityFilter, searchKeyword, sortMode]);
 
   const columns = [
     {
-      title: '跟单号 / 来源 PI',
+      title: '所属订单 / 客户与业务',
       key: 'taskNo',
-      width: 210,
+      width: 270,
+      sorter: (a: any, b: any) =>
+        new Date(a.created || 0).getTime() - new Date(b.created || 0).getTime(),
       render: (_: any, r: any) => {
         const hasAlert = Boolean(r.changeAlert && r.changeAlert !== 'none');
         const isNewPush = r.status === 'pending';
         const isRecent24h =
           r.created && Date.now() - new Date(r.created).getTime() < 24 * 3600 * 1000;
+        const piCode = getPiCode(r);
+        const piId = getPiId(r);
+        const piKey = piId || piCode;
+        const accent = getPiAccentColor(piKey);
+        const itemCount = piKey ? piItemCountMap.get(piKey) || 1 : 1;
+        const clientName = getClientDisplayName(r);
+        const country = getClientCountry(r);
+        const salesName = getSalesOwnerName(r);
+
         return (
-          <div>
+          <div
+            style={{
+              borderLeft: `3px solid ${accent}`,
+              paddingLeft: 10,
+            }}
+          >
+            {/* 1. PI Order Code & Multi-Item Group Badge */}
             <Space size={4} wrap>
-              <Text strong>{r.taskNo}</Text>
-              {hasAlert && (
-                <Tag color="red" style={{ margin: 0, fontWeight: 600 }}>
-                  <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
-                  PI 变更
-                </Tag>
+              {piCode ? (
+                role !== 'merchandiser' && piId ? (
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0, height: 'auto', fontWeight: 700, fontSize: 13 }}
+                    onClick={() => navigate(`/salesorder?piId=${piId}`)}
+                  >
+                    {piCode} V{r.pi?.version || r.piVersion || 1}
+                  </Button>
+                ) : (
+                  <Text strong style={{ fontSize: 13, color: accent }}>
+                    {piCode} V{r.pi?.version || r.piVersion || 1}
+                  </Text>
+                )
+              ) : (
+                <Text strong>{r.taskNo}</Text>
               )}
-              {!hasAlert && isNewPush && (
-                <Tag color="orange" style={{ margin: 0, fontWeight: 600 }}>
-                  <span className="ruiking-pulse-dot" />
-                  {isRecent24h ? '新推送 · 待接单' : '待接单'}
+              {itemCount > 1 && (
+                <Tag style={{ margin: 0, fontSize: 11 }} color="default">
+                  同单共 {itemCount} 项
                 </Tag>
               )}
             </Space>
-            <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
-              {r.pi
-                ? `${r.pi.piCode || `PI-${r.pi.year}-${String(r.pi.number).padStart(4, '0')}`} V${r.pi.version || 1}`
-                : '-'}
+
+            {/* 2. Client Name & Country (Prominent) */}
+            <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <Text strong style={{ fontSize: 13 }}>
+                客户：{clientName}
+              </Text>
+              {country && (
+                <Tag color="cyan" style={{ margin: 0, fontSize: 11 }}>
+                  {country}
+                </Tag>
+              )}
             </div>
-            <div style={{ fontSize: 12, color: '#888' }}>
-              客户：{r.clientName || r.client?.name || '-'}
+
+            {/* 3. Sales Owner (Clear attribution) */}
+            <div style={{ marginTop: 4 }}>
+              <Space size={4} wrap>
+                <Tag color="blue" icon={<UserOutlined />} style={{ margin: 0, fontSize: 11 }}>
+                  业务：{salesName || '未分配'}
+                </Tag>
+                {hasAlert && (
+                  <Tag color="red" style={{ margin: 0, fontWeight: 600, fontSize: 11 }}>
+                    <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
+                    PI 变更
+                  </Tag>
+                )}
+                {!hasAlert && isNewPush && (
+                  <Tag color="orange" style={{ margin: 0, fontWeight: 600, fontSize: 11 }}>
+                    <span className="ruiking-pulse-dot" />
+                    {isRecent24h ? '新推送 · 待接单' : '待接单'}
+                  </Tag>
+                )}
+              </Space>
             </div>
-            {r.salesOwner?.name && (
-              <div style={{ fontSize: 11, color: '#1677ff' }}>
-                推送业务：{r.salesOwner.name}
-              </div>
+
+            {/* 4. Task No & Push Time */}
+            <div style={{ fontSize: 11, color: 'var(--rk-text-secondary, #888)', marginTop: 4 }}>
+              跟单号：{r.taskNo}
+              {r.created ? ` · 推单 ${dayjs(r.created).format('MM-DD HH:mm')}` : ''}
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      title: '订单优先级',
+      dataIndex: 'priority',
+      key: 'priority',
+      width: 120,
+      sorter: (a: any, b: any) =>
+        (PRIORITY_META[getEffectivePriority(a)]?.weight ?? 2) -
+        (PRIORITY_META[getEffectivePriority(b)]?.weight ?? 2),
+      render: (_priority: string, r: any) => {
+        const val = getEffectivePriority(r);
+        const pm = PRIORITY_META[val] || PRIORITY_META.normal;
+        const isClosed = r.status === 'ready' || r.status === 'cancelled';
+        return (
+          <div>
+            {isOwner && !isClosed ? (
+              <Select
+                size="small"
+                value={val}
+                style={{ width: 92 }}
+                onChange={(nextVal) => handleQuickPriority(r, nextVal)}
+                options={[
+                  { value: 'urgent', label: <Tag color="red" style={{ margin: 0 }}>紧急</Tag> },
+                  { value: 'high', label: <Tag color="orange" style={{ margin: 0 }}>高优</Tag> },
+                  { value: 'normal', label: <Tag color="blue" style={{ margin: 0 }}>普通</Tag> },
+                  { value: 'low', label: <Tag color="default" style={{ margin: 0 }}>低</Tag> },
+                ]}
+              />
+            ) : (
+              <Tooltip title={isOwner ? '已完结订单' : '由外贸经理在 PI 中统一设定，跟单端不可修改'}>
+                <Tag color={pm.color} icon={<FlagOutlined />}>
+                  {pm.label}
+                </Tag>
+              </Tooltip>
             )}
           </div>
         );
@@ -323,30 +612,65 @@ export default function FulfillmentWorkbench() {
       ),
     },
     {
-      title: '数量 / 备货交期',
+      title: '数量 / 发货交期倒计时',
       key: 'qty',
-      width: 175,
+      width: 190,
+      sorter: (a: any, b: any) =>
+        new Date(a.expectedReadyDate || '2999-12-31').getTime() -
+        new Date(b.expectedReadyDate || '2999-12-31').getTime(),
       render: (_: any, r: any) => {
         let dueBadge = null;
         if (r.expectedReadyDate && r.status !== 'ready' && r.status !== 'cancelled') {
-          const daysLeft = dayjs(r.expectedReadyDate)
-            .startOf('day')
-            .diff(dayjs().startOf('day'), 'day');
-          if (daysLeft < 0) {
-            dueBadge = <Tag color="red">已逾期 {Math.abs(daysLeft)} 天</Tag>;
-          } else if (daysLeft <= 3) {
-            dueBadge = <Tag color="orange">剩 {daysLeft} 天到期</Tag>;
+          const daysLeft = getDueDaysLeft(r);
+          if (daysLeft !== null) {
+            if (daysLeft < 0) {
+              dueBadge = (
+                <Tag color="red" style={{ fontWeight: 700, margin: 0 }}>
+                  <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
+                  已逾期 {Math.abs(daysLeft)} 天
+                </Tag>
+              );
+            } else if (daysLeft === 0) {
+              dueBadge = (
+                <Tag color="red" style={{ fontWeight: 700, margin: 0 }}>
+                  <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
+                  今天发货！
+                </Tag>
+              );
+            } else if (daysLeft === 1) {
+              dueBadge = (
+                <Tag color="red" style={{ fontWeight: 700, margin: 0 }}>
+                  <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
+                  还有 1 天发货
+                </Tag>
+              );
+            } else if (daysLeft <= 3) {
+              dueBadge = (
+                <Tag color="orange" style={{ fontWeight: 700, margin: 0 }}>
+                  <span className="ruiking-pulse-dot" />
+                  还有 {daysLeft} 天发货
+                </Tag>
+              );
+            } else if (daysLeft <= 7) {
+              dueBadge = (
+                <Tag color="blue" style={{ margin: 0 }}>
+                  还有 {daysLeft} 天发货
+                </Tag>
+              );
+            }
           }
         }
         return (
           <div>
             <div style={{ fontWeight: 600 }}>数量：{r.quantity}</div>
-            <div style={{ fontSize: 12, color: '#666' }}>
+            <div style={{ fontSize: 12, color: 'var(--rk-text-secondary, #666)' }}>
               交期：{r.expectedReadyDate ? dayjs(r.expectedReadyDate).format('YYYY-MM-DD') : '未设'}
             </div>
-            {dueBadge && <div style={{ marginTop: 2 }}>{dueBadge}</div>}
+            {dueBadge && <div style={{ marginTop: 4 }}>{dueBadge}</div>}
             {r.purchasePriceCny > 0 && (
-              <div style={{ fontSize: 12, color: '#888' }}>采购价：¥{r.purchasePriceCny}</div>
+              <div style={{ fontSize: 12, color: 'var(--rk-text-secondary, #888)', marginTop: 2 }}>
+                采购价：¥{r.purchasePriceCny}
+              </div>
             )}
           </div>
         );
@@ -509,7 +833,7 @@ export default function FulfillmentWorkbench() {
               value={pendingCount}
               suffix="项"
               prefix={<BellOutlined style={{ color: '#fa8c16' }} />}
-              valueStyle={{ color: '#d46b08', fontWeight: 700 }}
+              styles={{ content: { color: '#d46b08', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -533,7 +857,7 @@ export default function FulfillmentWorkbench() {
               value={alertCount}
               suffix="项"
               prefix={<ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />}
-              valueStyle={{ color: '#cf1322', fontWeight: 700 }}
+              styles={{ content: { color: '#cf1322', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -544,7 +868,7 @@ export default function FulfillmentWorkbench() {
               value={inProgressCount}
               suffix="项"
               prefix={<ToolOutlined style={{ color: '#1677ff' }} />}
-              valueStyle={{ color: '#0958d9', fontWeight: 700 }}
+              styles={{ content: { color: '#0958d9', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -555,7 +879,7 @@ export default function FulfillmentWorkbench() {
               value={readyCount}
               suffix="项"
               prefix={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
-              valueStyle={{ color: '#389e0d', fontWeight: 700 }}
+              styles={{ content: { color: '#389e0d', fontWeight: 700 } }}
             />
           </Card>
         </Col>
@@ -638,7 +962,7 @@ export default function FulfillmentWorkbench() {
             type={alertCount > 0 ? 'error' : 'warning'}
             showIcon
             style={{ marginBottom: 14 }}
-            message={
+            title={
               <span>
                 <strong>核心待办高亮提醒：</strong>
                 {pendingCount > 0 && (
@@ -670,17 +994,131 @@ export default function FulfillmentWorkbench() {
             }
           />
         )}
+        {dueAlertStats.total > 0 && (
+          <Alert
+            type={dueAlertStats.overdue > 0 || dueAlertStats.within1Day > 0 ? 'error' : 'warning'}
+            showIcon
+            style={{ marginBottom: 12 }}
+            title={
+              <span>
+                <strong>发货交期倒计时提醒：</strong>
+                {dueAlertStats.overdue > 0 && (
+                  <span style={{ color: '#cf1322', fontWeight: 600 }}>
+                    {dueAlertStats.overdue} 项已逾期
+                  </span>
+                )}
+                {dueAlertStats.overdue > 0 && (dueAlertStats.within1Day > 0 || dueAlertStats.within3Days > 0) && ' ｜ '}
+                {dueAlertStats.within1Day > 0 && (
+                  <span style={{ color: '#cf1322', fontWeight: 600 }}>
+                    {dueAlertStats.within1Day} 项今天 / 还有 1 天发货
+                  </span>
+                )}
+                {dueAlertStats.within1Day > 0 && dueAlertStats.within3Days > 0 && ' ｜ '}
+                {dueAlertStats.within3Days > 0 && (
+                  <span style={{ color: '#d46b08', fontWeight: 600 }}>
+                    {dueAlertStats.within3Days} 项还有 2~3 天发货
+                  </span>
+                )}
+                ，请优先安排出货与催尾款！
+              </span>
+            }
+            action={
+              <Button
+                size="small"
+                danger={dueAlertStats.overdue > 0 || dueAlertStats.within1Day > 0}
+                type="primary"
+                onClick={() => setActiveTab('due_soon')}
+              >
+                只看 3 天内发货 / 逾期 ({dueAlertStats.total})
+              </Button>
+            }
+          />
+        )}
+
         <Alert
           type="info"
           showIcon
-          style={{ marginBottom: 16 }}
-          message="支持导出跟单总表 (Excel)、单条工厂生产单 / 供应商采购单 (PDF，自动隐藏客户美金售价)、以及箱单 (Packing List PDF)；货齐并确认尾款后可直接生成 Invoice 与登记发货完结。"
+          style={{ marginBottom: 14 }}
+          title="默认按【发货交期由近到远】排序并自动提醒 3 天内 / 1 天内 / 今日发货任务；订单优先级由外贸经理在 PI 中统一设定，跟单端只读展示；同属一张 PI 的跟单项以左侧色条归组显示。"
         />
+
+        {/* Multi-dimensional Filter & Sort Bar */}
+        <Space wrap style={{ marginBottom: 12 }}>
+          <Select
+            style={{ width: 235 }}
+            value={sortMode}
+            onChange={setSortMode}
+            options={[
+              { value: 'due_first', label: '排序：按交期最近优先（默认）' },
+              { value: 'smart', label: '排序：智能综合（变更 / 临期 / 急单）' },
+              { value: 'priority_desc', label: '排序：按经理优先级（紧急 → 低）' },
+              { value: 'created_desc', label: '排序：推单时间（最新优先）' },
+              { value: 'created_asc', label: '排序：推单时间（最早优先）' },
+              { value: 'pi_group', label: '排序：按 PI 订单归类聚合' },
+            ]}
+          />
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="按归属业务员筛选"
+            style={{ width: 160 }}
+            value={salesFilter || undefined}
+            onChange={(v) => setSalesFilter(v || '')}
+            options={salesOptions}
+          />
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="按 PI 订单 / 客户筛选"
+            style={{ width: 260 }}
+            value={piFilter || undefined}
+            onChange={(v) => setPiFilter(v || '')}
+            options={piOrderOptions}
+          />
+          <Select
+            allowClear
+            placeholder="按优先级筛选"
+            style={{ width: 130 }}
+            value={priorityFilter || undefined}
+            onChange={(v) => setPriorityFilter(v || '')}
+            options={[
+              { value: 'urgent', label: '紧急' },
+              { value: 'high', label: '高优' },
+              { value: 'normal', label: '普通' },
+              { value: 'low', label: '低' },
+            ]}
+          />
+          {(salesFilter || piFilter || priorityFilter || searchKeyword) && (
+            <Button
+              size="small"
+              onClick={() => {
+                setSalesFilter('');
+                setPiFilter('');
+                setPriorityFilter('');
+                setSearchKeyword('');
+              }}
+            >
+              清空筛选
+            </Button>
+          )}
+        </Space>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
           items={[
             { key: 'all', label: `全部任务 (${tasks.length})` },
+            {
+              key: 'due_soon',
+              label: (
+                <Badge count={dueAlertStats.total} offset={[8, 0]} size="small" color="#ff4d4f">
+                  <span style={{ fontWeight: dueAlertStats.total > 0 ? 600 : undefined }}>
+                    3天内发货 / 逾期
+                  </span>
+                </Badge>
+              ),
+            },
             {
               key: 'new_pending',
               label: (
@@ -730,12 +1168,17 @@ export default function FulfillmentWorkbench() {
             ) {
               return '';
             }
-            if (r.changeAlert && r.changeAlert !== 'none') return 'row-highlight-alert-task';
-            if (r.status === 'pending') return 'row-highlight-new-task';
+            const daysLeft = getDueDaysLeft(r);
+            if ((r.changeAlert && r.changeAlert !== 'none') || (daysLeft !== null && daysLeft <= 1)) {
+              return 'row-highlight-alert-task';
+            }
+            if (r.status === 'pending' || (daysLeft !== null && daysLeft <= 3)) {
+              return 'row-highlight-new-task';
+            }
             return '';
           }}
           pagination={{ pageSize: 10 }}
-          scroll={{ x: 1160 }}
+          scroll={{ x: 1320 }}
           locale={{
             emptyText: (
               <div style={{ padding: '32px 0' }}>
@@ -756,19 +1199,38 @@ export default function FulfillmentWorkbench() {
       <Modal
         title="更新跟单 / 采购信息（支持产品多供应商比价选择）"
         open={editModal.open}
+        forceRender
         onCancel={() => setEditModal({ open: false, task: null })}
         onOk={handleSaveTask}
         okText="保存更新"
       >
         <Form form={form} layout="vertical">
-          <Form.Item name="supplyType" label="供货方式">
-            <Select
-              options={[
-                { value: 'self_produced', label: '自产生产' },
-                { value: 'outsourced', label: '外购采购' },
-              ]}
-            />
-          </Form.Item>
+          <Row gutter={12}>
+            <Col span={isOwner ? 12 : 24}>
+              <Form.Item name="supplyType" label="供货方式">
+                <Select
+                  options={[
+                    { value: 'self_produced', label: '自产生产' },
+                    { value: 'outsourced', label: '外购采购' },
+                  ]}
+                />
+              </Form.Item>
+            </Col>
+            {isOwner && (
+              <Col span={12}>
+                <Form.Item name="priority" label="订单优先级（仅经理可调，同步整张 PI）">
+                  <Select
+                    options={[
+                      { value: 'urgent', label: '紧急（最高优先）' },
+                      { value: 'high', label: '高优' },
+                      { value: 'normal', label: '普通' },
+                      { value: 'low', label: '低' },
+                    ]}
+                  />
+                </Form.Item>
+              </Col>
+            )}
+          </Row>
           {Array.isArray(editModal.task?.product?.suppliers) &&
             editModal.task.product.suppliers.length > 0 && (
               <Form.Item label="快速从产品多供应商报价库比价选择（自动带出采购底价）">
@@ -824,6 +1286,7 @@ export default function FulfillmentWorkbench() {
       <Modal
         title="微信打款通知 — 确认已收尾款"
         open={balanceModal.open}
+        forceRender
         onCancel={() => setBalanceModal({ open: false, pi: null })}
         onOk={handleConfirmBalance}
         okText="确认尾款到账"
@@ -841,6 +1304,7 @@ export default function FulfillmentWorkbench() {
       <Modal
         title="登记发货信息并完结订单"
         open={shipModal.open}
+        forceRender
         onCancel={() => setShipModal({ open: false, pi: null })}
         onOk={handleMarkShipped}
         okText="确认已发货并完结订单"

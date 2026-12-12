@@ -18,8 +18,16 @@ const schema = new mongoose.Schema({
   country: String,
   address: String,
   email: String,
-  createdBy: { type: mongoose.Schema.ObjectId, ref: 'Admin' },
-  assigned: { type: mongoose.Schema.ObjectId, ref: 'Admin' },
+  createdBy: {
+    type: mongoose.Schema.ObjectId,
+    ref: 'Admin',
+    autopopulate: { select: 'name surname email role' },
+  },
+  assigned: {
+    type: mongoose.Schema.ObjectId,
+    ref: 'Admin',
+    autopopulate: { select: 'name surname email role' },
+  },
   created: {
     type: Date,
     default: Date.now,

@@ -1,9 +1,10 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { spawn, execFileSync } = require('child_process');
 const moment = require('moment');
-const { getTradeProfile } = require('@/services/tradeProfileService');
+const { getTradeProfile, resolveBankAccount, getBrandLogoFileInfo } = require('@/services/tradeProfileService');
 
 function findChrome(): string | null {
   const envCandidates = [
@@ -14,11 +15,30 @@ function findChrome(): string | null {
   for (const candidate of envCandidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
   }
-  const macPath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (fs.existsSync(macPath)) return macPath;
-  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+  const platformPaths = [
+    // macOS
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    // Windows Chrome & Edge
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  ];
+  for (const p of platformPaths) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
+  const names =
+    process.platform === 'win32'
+      ? ['chrome', 'msedge']
+      : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+  for (const name of names) {
     try {
-      const resolved = execFileSync('which', [name], { encoding: 'utf8' }).trim();
+      const resolved = execFileSync(lookupCmd, [name], { encoding: 'utf8' })
+        .split(/\r?\n/)[0]
+        .trim();
       if (resolved && fs.existsSync(resolved)) return resolved;
     } catch {
       // ignore
@@ -51,24 +71,52 @@ function imageToDataUri(imgPath?: string): string {
   return '';
 }
 
+export interface TradeExportOptions {
+  amountMode?: 'full' | 'deposit';
+}
+
 function renderTradeHtml(
   doc: any,
   docType: 'QUOTATION' | 'PROFORMA INVOICE' | 'COMMERCIAL INVOICE',
-  profile: any
+  profile: any,
+  options: TradeExportOptions = {}
 ): string {
   const client = typeof doc.client === 'object' && doc.client ? doc.client : {};
   const createdBy = typeof doc.createdBy === 'object' && doc.createdBy ? doc.createdBy : {};
   const isPi = docType === 'PROFORMA INVOICE';
   const isCi = docType === 'COMMERCIAL INVOICE';
+  const isDepositOnly = isPi && options.amountMode === 'deposit';
+  const depositPercent = Number(doc.depositPercent ?? 30);
   const docNo = isCi
     ? `INV-${doc.year}-${String(doc.number).padStart(4, '0')}`
     : isPi
     ? doc.piCode || `PI-${doc.year}-${String(doc.number).padStart(4, '0')}`
     : doc.quoteCode || `QT-${doc.year}-${String(doc.number).padStart(4, '0')}`;
-  const docTitle = isCi ? 'Commercial Invoice' : isPi ? 'Proforma Invoice' : 'Quotation';
+  const docTitle = isCi
+    ? 'Commercial Invoice'
+    : isDepositOnly
+    ? `Proforma Invoice — Deposit (${depositPercent}%)`
+    : isPi
+    ? 'Proforma Invoice'
+    : 'Quotation';
   const docNoLabel = isCi ? 'Invoice No.' : isPi ? 'PI No.' : 'Quote No.';
 
-  const currency = doc.currency || 'USD';
+  const currency = String(doc.currency || 'USD').toUpperCase();
+  const CURRENCY_SYM: Record<string, string> = {
+    USD: '$',
+    CNY: '¥',
+    RMB: '¥',
+    JPY: '¥',
+    EUR: '€',
+    GBP: '£',
+    HKD: 'HK$',
+    AUD: 'A$',
+    CAD: 'C$',
+    SGD: 'S$',
+    KRW: '₩',
+    RUB: '₽',
+  };
+  const sym = CURRENCY_SYM[currency] || `${currency} `;
   const items = doc.items || [];
   let sumCbm = 0;
   let sumGw = 0;
@@ -104,17 +152,22 @@ function renderTradeHtml(
           <td class="c">${gwUnit.toFixed(2)}</td>
           <td class="c">${rowCbm.toFixed(2)}</td>
           <td class="c">${rowGw.toFixed(2)}</td>
-          <td class="c">$${unitPrice.toFixed(2)}</td>
+          <td class="c">${sym}${unitPrice.toFixed(2)}</td>
           <td class="c">${qty}</td>
-          <td class="c bold">$${rowTotal.toFixed(2)}</td>
+          <td class="c bold">${sym}${rowTotal.toFixed(2)}</td>
         </tr>
       `;
     })
     .join('');
 
-  const depositPercent = Number(doc.depositPercent ?? 30);
   const depositAmount = Number(((sumUsd * depositPercent) / 100).toFixed(2));
   const balanceAmount = Math.max(0, Number((sumUsd - depositAmount).toFixed(2)));
+  const logoAsset = getBrandLogoFileInfo(profile);
+  const logoDataUri = logoAsset.dataUri;
+  const bank =
+    doc.bankAccountSnapshot && (doc.bankAccountSnapshot.bankName || doc.bankAccountSnapshot.accountNo)
+      ? doc.bankAccountSnapshot
+      : resolveBankAccount(profile, doc.bankAccountId, currency);
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -152,7 +205,11 @@ function renderTradeHtml(
 </head>
 <body>
   <div class="brand">
-    <div class="brand-logo">${escapeHtml(profile.brandLogoText || 'RUIKING')}</div>
+    ${
+      logoDataUri
+        ? `<div style="margin-bottom:4px;"><img src="${logoDataUri}" style="max-height:44px;max-width:220px;object-fit:contain;" /></div>`
+        : ''
+    }
     <div class="brand-name">${escapeHtml(profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD')}</div>
     <div class="brand-addr">
       ${escapeHtml(profile.operationAddress || '')}<br/>
@@ -222,45 +279,65 @@ function renderTradeHtml(
     <tbody>
       ${rowsHtml}
       <tr class="total-row">
-        <td colspan="10" class="r">TOTAL</td>
+        <td colspan="10" class="r">${isDepositOnly ? 'ORDER TOTAL (FOR REFERENCE)' : 'TOTAL'}</td>
         <td class="c">${sumCbm.toFixed(2)}</td>
         <td class="c">${sumGw.toFixed(2)}</td>
         <td></td>
         <td></td>
-        <td class="c">$${sumUsd.toFixed(2)}</td>
+        <td class="c">${sym}${sumUsd.toFixed(2)}</td>
       </tr>
+      ${
+        isDepositOnly
+          ? `<tr class="total-row" style="background:#fffbe6;">
+              <td colspan="14" class="r" style="color:#ad6800;">DEPOSIT PAYABLE NOW (${depositPercent}% T/T ADVANCE)</td>
+              <td class="c" style="color:#ad6800;font-size:10.5px;">${sym}${depositAmount.toFixed(2)}</td>
+            </tr>`
+          : ''
+      }
     </tbody>
   </table>
 
   <div class="footer-box">
     <div class="footer-left">
       ${doc.notes ? `<div><b>Notes / Remarks:</b> ${escapeHtml(doc.notes)}</div>` : ''}
-      ${isPi ? `<div style="margin-top:4px;color:#444;">Payment Term: ${depositPercent}% T/T deposit in advance before production, ${100 - depositPercent}% balance paid before shipment.</div>` : ''}
       ${
-        (isPi || isCi) && (profile.bankAccountNo || profile.bankName)
+        isDepositOnly
+          ? `<div style="margin-top:4px;color:#ad6800;font-weight:600;">Payment Term: ${depositPercent}% T/T deposit (${sym}${depositAmount.toFixed(2)}) payable now to initiate production/procurement.</div>`
+          : isPi
+          ? `<div style="margin-top:4px;color:#444;">Payment Term: ${depositPercent}% T/T deposit in advance before production, ${100 - depositPercent}% balance paid before shipment.</div>`
+          : ''
+      }
+      ${
+        bank && (bank.accountNo || bank.bankName)
           ? `<div style="margin-top:6px;padding:6px 8px;border:1px solid #bbb;background:#fbfdff;font-size:8.8px;line-height:1.45;">
-              <b>USD Remittance Bank Details:</b><br/>
-              Beneficiary: ${escapeHtml(profile.bankBeneficiary || profile.companyNameEn || '')}<br/>
-              Bank Name: ${escapeHtml(profile.bankName || '')}${profile.bankSwiftCode ? ` &nbsp;|&nbsp; SWIFT: <b>${escapeHtml(profile.bankSwiftCode)}</b>` : ''}<br/>
-              ${profile.bankAccountNo ? `Account No.: <b>${escapeHtml(profile.bankAccountNo)}</b><br/>` : ''}
-              ${profile.bankAddress ? `Bank Address: ${escapeHtml(profile.bankAddress)}<br/>` : ''}
-              ${profile.bankNotes ? `<span style="color:#666">${escapeHtml(profile.bankNotes)}</span>` : ''}
+              <b>${escapeHtml(bank.currency || currency)} Remittance Bank Details${bank.label ? ` (${escapeHtml(bank.label)})` : ''}:</b><br/>
+              Beneficiary: ${escapeHtml(bank.beneficiary || profile.companyNameEn || '')}<br/>
+              Bank Name: ${escapeHtml(bank.bankName || '')}${bank.swiftCode ? ` &nbsp;|&nbsp; SWIFT: <b>${escapeHtml(bank.swiftCode)}</b>` : ''}<br/>
+              ${bank.accountNo ? `Account No.: <b>${escapeHtml(bank.accountNo)}</b><br/>` : ''}
+              ${bank.bankAddress ? `Bank Address: ${escapeHtml(bank.bankAddress)}<br/>` : ''}
+              ${bank.notes ? `<span style="color:#666">${escapeHtml(bank.notes)}</span>` : ''}
             </div>`
           : ''
       }
     </div>
     ${
-      isPi
+      isDepositOnly
+        ? `<div class="footer-right" style="border-color:#faad14;background:#fffbe6;">
+            <div style="font-size:10.5px;font-weight:700;color:#ad6800;">Deposit Payable (${depositPercent}%):</div>
+            <div style="margin-top:6px;font-size:15px;font-weight:800;color:#ad6800;text-align:right;">${sym}${depositAmount.toFixed(2)} ${escapeHtml(currency)}</div>
+            <div style="margin-top:4px;font-size:8.5px;color:#666;">Production starts upon receipt of this deposit.</div>
+          </div>`
+        : isPi
         ? `<div class="footer-right">
-            <div>Total Amount (${escapeHtml(currency)}): <b style="float:right">$${sumUsd.toFixed(2)}</b></div>
-            <div style="margin-top:4px">Deposit (${depositPercent}%): <b style="float:right;color:#1677ff">$${depositAmount.toFixed(2)}</b></div>
-            <div style="margin-top:4px">Balance (${100 - depositPercent}%): <b style="float:right">$${balanceAmount.toFixed(2)}</b></div>
+            <div>Total Amount (${escapeHtml(currency)}): <b style="float:right">${sym}${sumUsd.toFixed(2)}</b></div>
+            <div style="margin-top:4px">Deposit (${depositPercent}%): <b style="float:right;color:#1677ff">${sym}${depositAmount.toFixed(2)}</b></div>
+            <div style="margin-top:4px">Balance (${100 - depositPercent}%): <b style="float:right">${sym}${balanceAmount.toFixed(2)}</b></div>
           </div>`
         : isCi
         ? `<div class="footer-right">
-            <div>Total Invoice Amount (${escapeHtml(currency)}): <b style="float:right">$${sumUsd.toFixed(2)}</b></div>
-            <div style="margin-top:4px">Amount Paid: <b style="float:right;color:#389e0d">$${sumUsd.toFixed(2)}</b></div>
-            <div style="margin-top:4px">Balance Due: <b style="float:right">$0.00</b></div>
+            <div>Total Invoice Amount (${escapeHtml(currency)}): <b style="float:right">${sym}${sumUsd.toFixed(2)}</b></div>
+            <div style="margin-top:4px">Amount Paid: <b style="float:right;color:#389e0d">${sym}${sumUsd.toFixed(2)}</b></div>
+            <div style="margin-top:4px">Balance Due: <b style="float:right">${sym}0.00</b></div>
           </div>`
         : ''
     }
@@ -280,7 +357,8 @@ function renderTradeHtml(
 
 export async function generateTradePdfBuffer(
   doc: any,
-  docType: 'QUOTATION' | 'PROFORMA INVOICE' | 'COMMERCIAL INVOICE'
+  docType: 'QUOTATION' | 'PROFORMA INVOICE' | 'COMMERCIAL INVOICE',
+  options: TradeExportOptions = {}
 ): Promise<Buffer> {
   const profile = await getTradeProfile();
   const chrome = findChrome();
@@ -288,7 +366,7 @@ export async function generateTradePdfBuffer(
     throw new Error('未检测到本机 Chrome/Chromium，无法生成 PDF');
   }
 
-  const tmpDir = path.join(os.tmpdir(), 'trade-crm-pdf');
+  const tmpDir = path.join(__dirname, '..', '..', '.tmp-pdf');
   fs.mkdirSync(tmpDir, { recursive: true });
   const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const htmlPath = path.join(tmpDir, `doc_${stamp}.html`);
@@ -296,7 +374,7 @@ export async function generateTradePdfBuffer(
   const userDataDir = path.join(tmpDir, `chrome_${stamp}`);
   fs.mkdirSync(userDataDir, { recursive: true });
 
-  const html = renderTradeHtml(doc, docType, profile);
+  const html = renderTradeHtml(doc, docType, profile, options);
   fs.writeFileSync(htmlPath, html, 'utf8');
 
   const args = [
@@ -308,7 +386,7 @@ export async function generateTradePdfBuffer(
     `--user-data-dir=${userDataDir}`,
     '--no-pdf-header-footer',
     `--print-to-pdf=${pdfPath}`,
-    `file://${htmlPath}`,
+    pathToFileURL(htmlPath).href,
   ];
 
   await new Promise<void>((resolve, reject) => {

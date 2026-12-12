@@ -1,13 +1,22 @@
 import type { Request, Response } from 'express';
+const { buildScopeFilter } = require('@/middlewares/rbacScope');
 
 module.exports = async (Model: any, req: Request, res: Response) => {
+  const scopeFilter = buildScopeFilter('Lead', req);
+  const baseMatch = (extra: Record<string, unknown> = {}) => {
+    const clauses: Record<string, unknown>[] = [{ removed: false }];
+    if (scopeFilter && Object.keys(scopeFilter).length > 0) clauses.push(scopeFilter);
+    if (Object.keys(extra).length > 0) clauses.push(extra);
+    return clauses.length === 1 ? clauses[0] : { $and: clauses };
+  };
+
   const [total, newLeads, active, reached, interested, notInterested] = await Promise.all([
-    Model.countDocuments({ removed: false }),
-    Model.countDocuments({ removed: false, status: 'new' }),
-    Model.countDocuments({ removed: false, status: { $ne: 'not interested' } }),
-    Model.countDocuments({ removed: false, status: 'reached' }),
-    Model.countDocuments({ removed: false, status: 'interested' }),
-    Model.countDocuments({ removed: false, status: 'not interested' }),
+    Model.countDocuments(baseMatch()),
+    Model.countDocuments(baseMatch({ status: 'new' })),
+    Model.countDocuments(baseMatch({ status: { $ne: 'not interested' } })),
+    Model.countDocuments(baseMatch({ status: 'reached' })),
+    Model.countDocuments(baseMatch({ status: 'interested' })),
+    Model.countDocuments(baseMatch({ status: 'not interested' })),
   ]);
 
   return res.status(200).json({

@@ -32,6 +32,9 @@ export function buildScopeFilter(modelName: string, req: Request): Record<string
   }
 
   if (role === 'sales') {
+    if (modelName === 'WorkTask') {
+      return { $or: [{ assignee: admin._id }, { assignedBy: admin._id }] };
+    }
     if (modelName === 'FulfillmentTask') {
       return { salesOwner: admin._id };
     }
@@ -45,6 +48,9 @@ export function buildScopeFilter(modelName: string, req: Request): Record<string
   }
 
   if (role === 'merchandiser') {
+    if (modelName === 'WorkTask') {
+      return { $or: [{ assignee: admin._id }, { assignedBy: admin._id }] };
+    }
     if (MERCHANDISER_BLOCKED_MODELS.has(modelName)) {
       return { _id: null };
     }

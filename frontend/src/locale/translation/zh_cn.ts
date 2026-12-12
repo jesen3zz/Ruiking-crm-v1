@@ -3,7 +3,7 @@ const lang: Record<string, string> = {
   sign_up: '注册',
   manage_your_company_with: '高效管理您的外贸业务',
   all_in_one_tool: '一站式外贸 CRM 平台',
-  run_and_scale_your_erp_crm_apps: '客户 · 线索 · 报价 · PI · 跟单 · 发货全流程协同',
+  run_and_scale_your_erp_crm_apps: '客户 · 线索 · 报价 · PI · 跟单 · 发货协同',
   easily_add_and_manage_your_services: '轻松管理产品、多供应商与外贸单证',
   it_brings_together_your_invoice_clients_and_leads:
     '打通客户、线索、选品报价表、PI 形式发票、生产采购跟单与商业发票',

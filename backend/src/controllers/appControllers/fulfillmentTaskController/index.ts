@@ -87,6 +87,13 @@ function modelController() {
     const piId = typeof existing.pi === 'object' && existing.pi ? existing.pi._id : existing.pi;
     await syncPiProductionStatus(piId);
 
+    const STATUS_CN: Record<string, string> = {
+      pending: '待排产/待采购',
+      in_progress: '生产/采购中',
+      ready: '生产/备货完成',
+      cancelled: '已取消',
+    };
+
     await logActivity(req, {
       module: 'fulfillment',
       action: status === 'ready' ? '标记生产/备货完成' : '更新跟单进度',
@@ -94,7 +101,7 @@ function modelController() {
       piId: piId ? String(piId) : '',
       targetLabel: `${existing.taskNo} (${existing.itemName})`,
       detail: [
-        status ? `状态→${status}` : '',
+        status ? `状态→${STATUS_CN[String(status)] || status}` : '',
         supplierName ? `供应商:${supplierName}` : '',
         purchasePriceCny ? `采购价:¥${purchasePriceCny}` : '',
         notes ? `备注:${notes}` : '',

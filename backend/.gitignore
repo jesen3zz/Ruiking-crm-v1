@@ -9,5 +9,6 @@ notes.md
 *.pdf
 dist/
 .local-mongo-data/
+.tmp-pdf/
 src/public/uploads/
 src/public/download/

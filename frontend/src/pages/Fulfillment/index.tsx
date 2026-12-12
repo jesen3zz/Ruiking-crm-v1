@@ -19,6 +19,9 @@ import {
   Typography,
   Tooltip,
   Dropdown,
+  Row,
+  Col,
+  Statistic,
 } from 'antd';
 import {
   ReloadOutlined,
@@ -32,10 +35,15 @@ import {
   FilePdfOutlined,
   DownOutlined,
   CarOutlined,
+  BellOutlined,
+  ToolOutlined,
+  ShopOutlined,
+  ContainerOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { selectCurrentAdmin } from '@/redux/auth/selectors';
 import { tradeGet, tradePatch, tradePost, tradeDownload } from '@/request/tradeApi';
+import { useRealtimeRefresh } from '@/realtime/tradeRealtime';
 
 const { Text } = Typography;
 
@@ -88,6 +96,8 @@ export default function FulfillmentWorkbench() {
   useEffect(() => {
     fetchTasks();
   }, [fetchTasks]);
+
+  useRealtimeRefresh(['fulfillment', 'pi', 'invoice'], fetchTasks);
 
   const handleQuickStatus = async (task: any, status: string) => {
     const res = await tradePatch(`fulfillmenttask/update/${task._id}`, { status });
@@ -160,44 +170,110 @@ export default function FulfillmentWorkbench() {
     }
   };
 
-  const alertCount = tasks.filter((t) => t.changeAlert && t.changeAlert !== 'none').length;
+  const alertCount = tasks.filter(
+    (t) => t.changeAlert && t.changeAlert !== 'none' && t.status !== 'cancelled'
+  ).length;
+  const pendingCount = tasks.filter((t) => t.status === 'pending').length;
+  const inProgressCount = tasks.filter((t) => t.status === 'in_progress').length;
+  const readyCount = tasks.filter((t) => t.status === 'ready').length;
+  const selfProducedActiveCount = tasks.filter(
+    (t) => t.supplyType === 'self_produced' && t.status !== 'ready' && t.status !== 'cancelled'
+  ).length;
+  const outsourcedActiveCount = tasks.filter(
+    (t) => t.supplyType === 'outsourced' && t.status !== 'ready' && t.status !== 'cancelled'
+  ).length;
 
-  const filteredTasks = tasks.filter((t) => {
-    if (activeTab === 'self_produced' && t.supplyType !== 'self_produced') return false;
-    if (activeTab === 'outsourced' && t.supplyType !== 'outsourced') return false;
-    if (activeTab === 'alerts' && !(t.changeAlert && t.changeAlert !== 'none')) return false;
-    if (activeTab === 'ready' && t.status !== 'ready') return false;
-    if (searchKeyword.trim()) {
-      const kw = searchKeyword.trim().toLowerCase();
-      const piCode = t.pi ? (t.pi.piCode || `PI-${t.pi.year}-${t.pi.number}`).toLowerCase() : '';
-      const match =
-        String(t.taskNo || '').toLowerCase().includes(kw) ||
-        piCode.includes(kw) ||
-        String(t.clientName || t.client?.name || '').toLowerCase().includes(kw) ||
-        String(t.itemName || '').toLowerCase().includes(kw) ||
-        String(t.supplierName || '').toLowerCase().includes(kw) ||
-        String(t.notes || '').toLowerCase().includes(kw);
-      if (!match) return false;
-    }
-    return true;
-  });
+  const getTaskPriority = (t: any) => {
+    if (t.changeAlert && t.changeAlert !== 'none' && t.status !== 'cancelled') return 0;
+    if (t.status === 'pending') return 1;
+    if (t.status === 'in_progress') return 2;
+    if (t.status === 'ready') return 3;
+    return 4;
+  };
+
+  const filteredTasks = tasks
+    .filter((t) => {
+      if (activeTab === 'new_pending' && t.status !== 'pending') return false;
+      if (activeTab === 'in_progress' && t.status !== 'in_progress') return false;
+      if (
+        activeTab === 'self_produced' &&
+        (t.supplyType !== 'self_produced' || t.status === 'ready' || t.status === 'cancelled')
+      ) {
+        return false;
+      }
+      if (
+        activeTab === 'outsourced' &&
+        (t.supplyType !== 'outsourced' || t.status === 'ready' || t.status === 'cancelled')
+      ) {
+        return false;
+      }
+      if (activeTab === 'alerts' && !(t.changeAlert && t.changeAlert !== 'none')) return false;
+      if (activeTab === 'ready' && t.status !== 'ready') return false;
+      if (searchKeyword.trim()) {
+        const kw = searchKeyword.trim().toLowerCase();
+        const piCode = t.pi ? (t.pi.piCode || `PI-${t.pi.year}-${t.pi.number}`).toLowerCase() : '';
+        const match =
+          String(t.taskNo || '').toLowerCase().includes(kw) ||
+          piCode.includes(kw) ||
+          String(t.clientName || t.client?.name || '').toLowerCase().includes(kw) ||
+          String(t.salesOwner?.name || '').toLowerCase().includes(kw) ||
+          String(t.itemName || '').toLowerCase().includes(kw) ||
+          String(t.supplierName || '').toLowerCase().includes(kw) ||
+          String(t.notes || '').toLowerCase().includes(kw);
+        if (!match) return false;
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const pa = getTaskPriority(a);
+      const pb = getTaskPriority(b);
+      if (pa !== pb) return pa - pb;
+      return new Date(b.created || 0).getTime() - new Date(a.created || 0).getTime();
+    });
 
   const columns = [
     {
       title: '跟单号 / 来源 PI',
       key: 'taskNo',
-      width: 175,
-      render: (_: any, r: any) => (
-        <div>
-          <Text strong>{r.taskNo}</Text>
-          <div style={{ fontSize: 12, color: '#666' }}>
-            {r.pi
-              ? `${r.pi.piCode || `PI-${r.pi.year}-${String(r.pi.number).padStart(4, '0')}`} V${r.pi.version || 1}`
-              : '-'}
+      width: 210,
+      render: (_: any, r: any) => {
+        const hasAlert = Boolean(r.changeAlert && r.changeAlert !== 'none');
+        const isNewPush = r.status === 'pending';
+        const isRecent24h =
+          r.created && Date.now() - new Date(r.created).getTime() < 24 * 3600 * 1000;
+        return (
+          <div>
+            <Space size={4} wrap>
+              <Text strong>{r.taskNo}</Text>
+              {hasAlert && (
+                <Tag color="red" style={{ margin: 0, fontWeight: 600 }}>
+                  <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />
+                  PI 变更
+                </Tag>
+              )}
+              {!hasAlert && isNewPush && (
+                <Tag color="orange" style={{ margin: 0, fontWeight: 600 }}>
+                  <span className="ruiking-pulse-dot" />
+                  {isRecent24h ? '新推送 · 待接单' : '待接单'}
+                </Tag>
+              )}
+            </Space>
+            <div style={{ fontSize: 12, color: '#666', marginTop: 2 }}>
+              {r.pi
+                ? `${r.pi.piCode || `PI-${r.pi.year}-${String(r.pi.number).padStart(4, '0')}`} V${r.pi.version || 1}`
+                : '-'}
+            </div>
+            <div style={{ fontSize: 12, color: '#888' }}>
+              客户：{r.clientName || r.client?.name || '-'}
+            </div>
+            {r.salesOwner?.name && (
+              <div style={{ fontSize: 11, color: '#1677ff' }}>
+                推送业务：{r.salesOwner.name}
+              </div>
+            )}
           </div>
-          <div style={{ fontSize: 12, color: '#999' }}>客户：{r.clientName || r.client?.name || '-'}</div>
-        </div>
-      ),
+        );
+      },
     },
     {
       title: '产品 & 供货来源',
@@ -205,9 +281,17 @@ export default function FulfillmentWorkbench() {
       render: (_: any, r: any) => (
         <div>
           <div>
-            <Tag color={r.supplyType === 'outsourced' ? 'gold' : 'green'}>
-              {r.supplyType === 'outsourced' ? '外购采购' : '自产生产'}
-            </Tag>
+            {r.status === 'ready' ? (
+              <Tag color="success">
+                {r.supplyType === 'outsourced' ? '外购 · 已备齐' : '自产 · 已完工'}
+              </Tag>
+            ) : r.status === 'cancelled' ? (
+              <Tag color="default">已取消</Tag>
+            ) : (
+              <Tag color={r.supplyType === 'outsourced' ? 'gold' : 'blue'}>
+                {r.supplyType === 'outsourced' ? '外购采购' : '自产生产'}
+              </Tag>
+            )}
             <Text strong>{r.itemName}</Text>
           </div>
           {r.supplierName && (
@@ -403,13 +487,108 @@ export default function FulfillmentWorkbench() {
 
   return (
     <div style={{ padding: '20px 24px' }}>
+      {/* Merchandiser Home KPI Overview Cards */}
+      <Row gutter={[14, 14]} style={{ marginBottom: 16 }}>
+        <Col xs={12} sm={6}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => setActiveTab('new_pending')}
+            style={{
+              borderColor: pendingCount > 0 ? '#fa8c16' : undefined,
+              background: pendingCount > 0 ? 'var(--rk-warn-card-bg, #fff7e6)' : undefined,
+            }}
+          >
+            <Statistic
+              title={
+                <span style={{ fontWeight: 600, color: pendingCount > 0 ? '#d46b08' : undefined }}>
+                  {pendingCount > 0 && <span className="ruiking-pulse-dot" />}
+                  新推送 · 待接单
+                </span>
+              }
+              value={pendingCount}
+              suffix="项"
+              prefix={<BellOutlined style={{ color: '#fa8c16' }} />}
+              valueStyle={{ color: '#d46b08', fontWeight: 700 }}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={6}>
+          <Card
+            size="small"
+            hoverable
+            onClick={() => setActiveTab('alerts')}
+            style={{
+              borderColor: alertCount > 0 ? '#ff4d4f' : undefined,
+              background: alertCount > 0 ? 'var(--rk-err-card-bg, #fff1f0)' : undefined,
+            }}
+          >
+            <Statistic
+              title={
+                <span style={{ fontWeight: 600, color: alertCount > 0 ? '#cf1322' : undefined }}>
+                  {alertCount > 0 && <span className="ruiking-pulse-dot ruiking-pulse-dot-red" />}
+                  PI 变更待确认
+                </span>
+              }
+              value={alertCount}
+              suffix="项"
+              prefix={<ExclamationCircleOutlined style={{ color: '#ff4d4f' }} />}
+              valueStyle={{ color: '#cf1322', fontWeight: 700 }}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={6}>
+          <Card size="small" hoverable onClick={() => setActiveTab('in_progress')}>
+            <Statistic
+              title="生产 / 采购中"
+              value={inProgressCount}
+              suffix="项"
+              prefix={<ToolOutlined style={{ color: '#1677ff' }} />}
+              valueStyle={{ color: '#0958d9', fontWeight: 700 }}
+            />
+          </Card>
+        </Col>
+        <Col xs={12} sm={6}>
+          <Card size="small" hoverable onClick={() => setActiveTab('ready')}>
+            <Statistic
+              title="已完成备货"
+              value={readyCount}
+              suffix="项"
+              prefix={<CheckCircleOutlined style={{ color: '#52c41a' }} />}
+              valueStyle={{ color: '#389e0d', fontWeight: 700 }}
+            />
+          </Card>
+        </Col>
+      </Row>
+
       <Card
-        title={role === 'sales' ? '跟单进度追踪（只读）' : '生产 / 采购跟单工作台'}
+        title={
+          <Space>
+            <span>
+              {role === 'merchandiser'
+                ? '生产 / 采购跟单工作台（首页）'
+                : role === 'sales'
+                ? '跟单进度追踪（只读）'
+                : '生产 / 采购跟单工作台'}
+            </span>
+            {role === 'merchandiser' && <Tag color="orange">跟单专属首页</Tag>}
+          </Space>
+        }
         extra={
           <Space wrap>
+            {role === 'merchandiser' && (
+              <>
+                <Button icon={<ShopOutlined />} onClick={() => navigate('/supplier')}>
+                  供应商
+                </Button>
+                <Button icon={<ContainerOutlined />} onClick={() => navigate('/invoice')}>
+                  正式发票
+                </Button>
+              </>
+            )}
             <Input.Search
               allowClear
-              placeholder="检索 跟单号 / PI单号 / 客户 / 供应商 / 产品..."
+              placeholder="检索 跟单号 / PI单号 / 客户 / 业务员 / 供应商 / 产品..."
               style={{ width: 280 }}
               value={searchKeyword}
               onChange={(e) => setSearchKeyword(e.target.value)}
@@ -454,6 +633,43 @@ export default function FulfillmentWorkbench() {
           </Space>
         }
       >
+        {(pendingCount > 0 || alertCount > 0) && (
+          <Alert
+            type={alertCount > 0 ? 'error' : 'warning'}
+            showIcon
+            style={{ marginBottom: 14 }}
+            message={
+              <span>
+                <strong>核心待办高亮提醒：</strong>
+                {pendingCount > 0 && (
+                  <span>
+                    有 <strong>{pendingCount}</strong> 项客户刚确认的 PI 新推送任务待接单排产/采购（橙色高亮行）
+                  </span>
+                )}
+                {pendingCount > 0 && alertCount > 0 && '；'}
+                {alertCount > 0 && (
+                  <span>
+                    有 <strong>{alertCount}</strong> 项 PI 改单变更待跟单确认（红色高亮行）
+                  </span>
+                )}
+              </span>
+            }
+            action={
+              <Space>
+                {pendingCount > 0 && (
+                  <Button size="small" type="primary" onClick={() => setActiveTab('new_pending')}>
+                    只看新推送 ({pendingCount})
+                  </Button>
+                )}
+                {alertCount > 0 && (
+                  <Button size="small" danger onClick={() => setActiveTab('alerts')}>
+                    看变更 ({alertCount})
+                  </Button>
+                )}
+              </Space>
+            }
+          />
+        )}
         <Alert
           type="info"
           showIcon
@@ -466,12 +682,26 @@ export default function FulfillmentWorkbench() {
           items={[
             { key: 'all', label: `全部任务 (${tasks.length})` },
             {
+              key: 'new_pending',
+              label: (
+                <Badge count={pendingCount} offset={[8, 0]} size="small" color="#fa8c16">
+                  <span style={{ fontWeight: pendingCount > 0 ? 600 : undefined }}>
+                    新推送待接单
+                  </span>
+                </Badge>
+              ),
+            },
+            {
+              key: 'in_progress',
+              label: `生产 / 采购中 (${inProgressCount})`,
+            },
+            {
               key: 'self_produced',
-              label: `自产生产 (${tasks.filter((t) => t.supplyType === 'self_produced').length})`,
+              label: `自产生产中 (${selfProducedActiveCount})`,
             },
             {
               key: 'outsourced',
-              label: `外购采购 (${tasks.filter((t) => t.supplyType === 'outsourced').length})`,
+              label: `外购采购中 (${outsourcedActiveCount})`,
             },
             {
               key: 'alerts',
@@ -483,7 +713,7 @@ export default function FulfillmentWorkbench() {
             },
             {
               key: 'ready',
-              label: `已完成备货 (${tasks.filter((t) => t.status === 'ready').length})`,
+              label: `已完成备货 (${readyCount})`,
             },
           ]}
         />
@@ -492,8 +722,20 @@ export default function FulfillmentWorkbench() {
           loading={loading}
           columns={columns}
           dataSource={filteredTasks}
+          rowClassName={(r: any) => {
+            if (
+              r.status === 'ready' ||
+              r.status === 'cancelled' ||
+              ['shipped', 'delivered', 'cancelled'].includes(r.pi?.status)
+            ) {
+              return '';
+            }
+            if (r.changeAlert && r.changeAlert !== 'none') return 'row-highlight-alert-task';
+            if (r.status === 'pending') return 'row-highlight-new-task';
+            return '';
+          }}
           pagination={{ pageSize: 10 }}
-          scroll={{ x: 1120 }}
+          scroll={{ x: 1160 }}
           locale={{
             emptyText: (
               <div style={{ padding: '32px 0' }}>

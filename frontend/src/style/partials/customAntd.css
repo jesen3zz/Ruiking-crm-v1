@@ -1,11 +1,11 @@
 .ant-layout {
-  background: #ffffff !important;
+  background: var(--rk-bg-page, #f4f7f9);
 }
 .site-layout .site-layout-background {
-  background: #fff;
+  background: var(--rk-bg-surface, #fff);
 }
 [data-theme='dark'] .site-layout .site-layout-background {
-  background: #141414;
+  background: #1e293b;
 }
 
 .headerIcon .ant-dropdown-menu {

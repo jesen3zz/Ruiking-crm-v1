@@ -29,7 +29,14 @@ app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.use(compression());
 
-app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
+app.use(
+  '/uploads',
+  express.static(path.join(__dirname, 'public', 'uploads'), {
+    maxAge: '365d',
+    immutable: true,
+    etag: true,
+  })
+);
 
 // // default options
 // app.use(fileUpload());

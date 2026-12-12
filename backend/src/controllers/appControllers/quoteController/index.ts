@@ -6,6 +6,7 @@ const { calculate } = require('@/helpers');
 const { increaseBySettingKey } = require('@/middlewares/settings');
 const { buildTradeDocumentWorkbook } = require('@/services/piExcelExport');
 const { generateTradePdfBuffer } = require('@/services/piPdfExport');
+const { getTradeProfile, resolveBankAccount } = require('@/services/tradeProfileService');
 const { logActivity } = require('@/services/auditLogger');
 
 import type { Request, Response } from 'express';
@@ -172,6 +173,12 @@ function modelController() {
       ? new Date(body.expiredDate)
       : new Date(quoteDate.getTime() + validDays * 24 * 3600 * 1000);
 
+    const currency = body.currency || 'USD';
+    const profile = await getTradeProfile();
+    const selectedBank = body.bankAccountId
+      ? resolveBankAccount(profile, body.bankAccountId, currency)
+      : resolveBankAccount(profile, undefined, currency);
+
     const result = await new Model({
       client: resolveRef(body.client),
       lead: resolveRef(body.lead) || undefined,
@@ -184,6 +191,7 @@ function modelController() {
       validDays,
       tradeTerm:
         body.tradeTerm ||
+        profile.defaultTradeTerm ||
         'EXW: RUIKING Facility, No.19 Runke Road, Zhongxin Town, District, ZengCheng Guangzhou, China.',
       exchangeRate,
       markupFactor,
@@ -198,8 +206,10 @@ function modelController() {
       total,
       totalCbm,
       totalGw,
-      currency: body.currency || 'USD',
+      currency,
       discount,
+      bankAccountId: selectedBank?.id || body.bankAccountId || '',
+      bankAccountSnapshot: selectedBank || undefined,
       status: body.status || 'draft',
       notes: body.notes || '',
       createdBy: admin?._id,
@@ -251,6 +261,16 @@ function modelController() {
     const taxTotal = Number(calculate.multiply(subTotal, taxRate / 100));
     const total = Math.max(0, Number(calculate.sub(calculate.add(subTotal, taxTotal), discount)));
 
+    const nextCurrency = body.currency || previousQuote.currency || 'USD';
+    let bankAccountId = previousQuote.bankAccountId || '';
+    let bankAccountSnapshot = previousQuote.bankAccountSnapshot;
+    if (body.bankAccountId !== undefined) {
+      const profile = await getTradeProfile();
+      const resolved = resolveBankAccount(profile, body.bankAccountId, nextCurrency);
+      bankAccountId = resolved?.id || body.bankAccountId || '';
+      bankAccountSnapshot = resolved || undefined;
+    }
+
     const result = await Model.findByIdAndUpdate(
       previousQuote._id,
       {
@@ -275,8 +295,10 @@ function modelController() {
           total,
           totalCbm,
           totalGw,
-          currency: body.currency || previousQuote.currency || 'USD',
+          currency: nextCurrency,
           discount,
+          bankAccountId,
+          bankAccountSnapshot,
           status: body.status || previousQuote.status,
           notes: body.notes ?? previousQuote.notes,
           updated: new Date(),
@@ -419,6 +441,8 @@ function modelController() {
       totalGw: Number(totalGw.toFixed(2)),
       currency: quote.currency && quote.currency !== 'NA' ? quote.currency : 'USD',
       discount: 0,
+      bankAccountId: quote.bankAccountId || '',
+      bankAccountSnapshot: quote.bankAccountSnapshot || undefined,
       depositPercent,
       depositAmount,
       status: 'draft',

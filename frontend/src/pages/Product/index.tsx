@@ -39,6 +39,7 @@ import {
   tradeDownload,
   resolveFileUrl,
 } from '@/request/tradeApi';
+import { compressProductImage, formatBytes } from '@/utils/imageCompress';
 
 const { Text } = Typography;
 
@@ -188,9 +189,15 @@ export default function ProductCatalogPage() {
   const handleImageUpload = async (file: File) => {
     setUploadingImg(true);
     try {
-      const res: any = await tradeUpload('product/upload-image', file);
+      const { file: optimizedFile, originalBytes, compressedBytes } = await compressProductImage(file);
+      const res: any = await tradeUpload('product/upload-image', optimizedFile);
       if (res?.success && res.result?.url) {
         form.setFieldsValue({ image: res.result.url });
+        if (compressedBytes < originalBytes) {
+          message.success(
+            `已自动压缩优化：${formatBytes(originalBytes)} → ${formatBytes(compressedBytes)}`
+          );
+        }
       }
     } finally {
       setUploadingImg(false);
@@ -477,13 +484,13 @@ export default function ProductCatalogPage() {
               {liveSpecPreview && (
                 <div
                   style={{
-                    background: '#f5f7fa',
-                    border: '1px dashed #d9d9d9',
+                    background: 'var(--rk-bg-subtle, #f5f7fa)',
+                    border: '1px dashed var(--rk-border, #d9d9d9)',
                     borderRadius: 4,
                     padding: 8,
                     fontSize: 11,
                     whiteSpace: 'pre-wrap',
-                    color: '#555',
+                    color: 'var(--rk-text-secondary, #555)',
                   }}
                 >
                   <div style={{ fontWeight: 600, marginBottom: 4, color: '#1677ff' }}>
@@ -496,8 +503,8 @@ export default function ProductCatalogPage() {
             <Col span={18}>
               <div
                 style={{
-                  background: '#f0f5ff',
-                  border: '1px solid #adc6ff',
+                  background: 'var(--rk-info-card-bg, #f0f5ff)',
+                  border: '1px solid var(--rk-border, #adc6ff)',
                   borderRadius: 6,
                   padding: 10,
                   marginBottom: 14,
@@ -636,7 +643,7 @@ export default function ProductCatalogPage() {
             </Col>
           </Row>
 
-          <div style={{ background: '#fffbe6', padding: 12, borderRadius: 6, border: '1px solid #ffe58f', marginBottom: 16 }}>
+          <div style={{ background: 'var(--rk-yellow-bg, #fffbe6)', padding: 12, borderRadius: 6, border: '1px solid #faad14', marginBottom: 16 }}>
             <div style={{ fontWeight: 600, marginBottom: 8 }}>采购来源 / 多供应商报价（同一产品可添加多个供应商）</div>
             <Form.List name="suppliers">
               {(fields, { add, remove }) => (

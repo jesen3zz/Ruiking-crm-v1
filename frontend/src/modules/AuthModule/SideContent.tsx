@@ -1,41 +1,45 @@
-import { Space, Layout, Divider, Typography } from 'antd';
-import logo from '@/style/images/idurar-crm-erp.svg';
-import useLanguage from '@/locale/useLanguage';
-import { useSelector } from 'react-redux';
+import { Layout, Typography, Tag, Space } from 'antd';
+import { useBrand } from '@/context/brandContext';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
 
 export default function SideContent() {
-  const translate = useLanguage();
+  const { brand, logoSrc } = useBrand();
 
   return (
     <Content
       style={{
-        padding: '150px 30px 30px',
+        padding: '130px 36px 36px',
         width: '100%',
-        maxWidth: '450px',
+        maxWidth: '460px',
         margin: '0 auto',
       }}
       className="sideContent"
     >
       <div style={{ width: '100%' }}>
         <img
-          src={logo}
-          alt="IDURAR ERP CRM"
-          style={{ margin: '0 0 40px', display: 'block' }}
-          height={63}
-          width={220}
+          src={logoSrc}
+          alt={brand.brandLogoText || 'RUIKING'}
+          style={{ margin: '0 0 28px', display: 'block', maxWidth: 230, maxHeight: 72, objectFit: 'contain' }}
         />
 
-        <Title level={1} style={{ fontSize: 28 }}>
-          Free Open Source ERP / CRM
+        <Title level={2} style={{ fontSize: 26, marginBottom: 12 }}>
+          {brand.companyNameZh || 'RUIKINGCRM系统'}
         </Title>
-        <Text>
-          Accounting / Invoicing / Quote App <b /> based on Node.js React.js Ant Design
+        {brand.companyNameEn && (
+          <Text type="secondary" style={{ fontSize: 13, display: 'block', marginBottom: 10 }}>
+            {brand.companyNameEn}
+          </Text>
+        )}
+        <Text type="secondary" style={{ fontSize: 14, lineHeight: 1.8, display: 'block' }}>
+          面向外贸团队的一体化业务协作平台：客户线索、多供应商产品库、选品报价、形式发票 (PI)、生产采购跟单、商业发票与箱单实时联动。
         </Text>
-
-        <div className="space20"></div>
+        <Space wrap style={{ marginTop: 20 }}>
+          <Tag color="cyan">外贸经理全局视图</Tag>
+          <Tag color="blue">业务员按客户跟进</Tag>
+          <Tag color="orange">跟单实时推单提醒</Tag>
+        </Space>
       </div>
     </Content>
   );

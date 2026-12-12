@@ -13,6 +13,7 @@ const schema = Joi.object({
   status: Joi.string().valid('new', 'reached', 'interested', 'not interested'),
   notes: Joi.string().allow('', null),
   source: Joi.string().allow('', null),
+  assigned: Joi.alternatives().try(Joi.string(), Joi.object()).allow('', null),
   enabled: Joi.boolean(),
 });
 

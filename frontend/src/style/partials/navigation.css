@@ -2,20 +2,34 @@
   position: sticky;
   height: 100vh;
   overflow-y: auto;
-  overflow-x: hidden;
+  overflow-x: hidden !important;
   top: 0;
   left: 0;
   z-index: 1000;
   background: #fff;
   border-right: 1px solid #edf0f5;
+  box-sizing: border-box;
+}
+
+.navigation::-webkit-scrollbar {
+  width: 5px;
+}
+
+.navigation::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.12);
+  border-radius: 4px;
+}
+
+.navigation::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .logo {
   height: 45px;
-  margin: 15px 15px 30px 30px;
+  margin: 16px 20px 14px 20px;
   display: flex;
-  justify-content: space-evenly;
-  width: 160px;
+  align-items: center;
+  width: auto;
 }
 
 .sidebar-wraper {

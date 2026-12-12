@@ -1,10 +1,9 @@
 import { useSelector } from 'react-redux';
 import { Link, useNavigate } from 'react-router-dom';
-import { Avatar, Dropdown, Layout, Badge, Button } from 'antd';
-
-// import Notifications from '@/components/Notification';
-
-import { LogoutOutlined, ToolOutlined, UserOutlined } from '@ant-design/icons';
+import { Avatar, Button, Dropdown, Layout, Tooltip } from 'antd';
+import { LogoutOutlined, MoonOutlined, SunOutlined, ToolOutlined, UserOutlined } from '@ant-design/icons';
+import TradeNotificationBell from '@/components/TradeNotificationBell';
+import { useTheme } from '@/context/themeContext';
 
 import { selectCurrentAdmin } from '@/redux/auth/selectors';
 
@@ -14,6 +13,7 @@ import useLanguage from '@/locale/useLanguage';
 
 export default function HeaderContent() {
   const currentAdmin: any = useSelector(selectCurrentAdmin);
+  const { isDark, toggleTheme } = useTheme();
   const { Header } = Layout;
 
   const translate = useLanguage();
@@ -95,12 +95,14 @@ export default function HeaderContent() {
   return (
     <Header
       style={{
-        padding: '20px',
-        background: '#ffffff',
+        padding: '0 24px',
+        background: isDark ? '#1e293b' : '#ffffff',
+        borderBottom: isDark ? '1px solid #334155' : '1px solid #e6edf3',
         display: 'flex',
         flexDirection: 'row-reverse',
+        alignItems: 'center',
         justifyContent: 'flex-start',
-        gap: ' 15px',
+        gap: '14px',
       }}
     >
       <Dropdown
@@ -111,7 +113,6 @@ export default function HeaderContent() {
         placement="bottomRight"
         {...({ stye: { width: '280px', float: 'right' } } as any)}
       >
-        {/* <Badge dot> */}
         <Avatar
           className="last"
           src={
@@ -122,9 +123,9 @@ export default function HeaderContent() {
               : undefined
           }
           style={{
-            color: '#f56a00',
-            backgroundColor: currentAdmin?.photo ? 'none' : '#fde3cf',
-            boxShadow: 'rgba(150, 190, 238, 0.35) 0px 0px 10px 2px',
+            color: '#0f766e',
+            backgroundColor: currentAdmin?.photo ? 'none' : '#ccfbf1',
+            boxShadow: 'rgba(20, 184, 166, 0.28) 0px 0px 10px 1px',
             float: 'right',
             cursor: 'pointer',
           }}
@@ -132,8 +133,23 @@ export default function HeaderContent() {
         >
           {currentAdmin?.name?.charAt(0)?.toUpperCase()}
         </Avatar>
-        {/* </Badge> */}
       </Dropdown>
+      <TradeNotificationBell />
+      <Tooltip title={isDark ? '切换为白天模式' : '切换为黑夜模式'}>
+        <Button
+          type="text"
+          shape="circle"
+          size="large"
+          onClick={toggleTheme}
+          icon={
+            isDark ? (
+              <SunOutlined style={{ fontSize: 18, color: '#fbbf24' }} />
+            ) : (
+              <MoonOutlined style={{ fontSize: 18, color: '#475569' }} />
+            )
+          }
+        />
+      </Tooltip>
     </Header>
   );
 }

@@ -3,6 +3,7 @@ import { Card, Table, Tag, Space, Input, Select, Button, Alert, Typography } fro
 import { ReloadOutlined, HistoryOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { tradeGet } from '@/request/tradeApi';
+import { useRealtimeRefresh } from '@/realtime/tradeRealtime';
 
 const { Text } = Typography;
 
@@ -15,6 +16,7 @@ const MODULE_META: Record<string, { label: string; color: string }> = {
   client: { label: '客户管理', color: 'purple' },
   lead: { label: '销售线索', color: 'gold' },
   supplier: { label: '供应商', color: 'lime' },
+  task: { label: '任务指派', color: 'volcano' },
   admin: { label: '成员权限', color: 'magenta' },
   settings: { label: '系统设置', color: 'default' },
 };
@@ -23,6 +25,18 @@ const ROLE_META: Record<string, { label: string; color: string }> = {
   owner: { label: '外贸经理', color: 'purple' },
   sales: { label: '业务员', color: 'blue' },
   merchandiser: { label: '跟单/采购', color: 'orange' },
+};
+
+const formatDetailText = (raw: string): string => {
+  if (!raw) return '-';
+  return raw
+    .replace(/状态→ready\b/g, '状态→生产/备货完成')
+    .replace(/状态→in_progress\b/g, '状态→生产/采购中')
+    .replace(/状态→pending\b/g, '状态→待排产/待采购')
+    .replace(/状态→cancelled\b/g, '状态→已取消')
+    .replace(/分配角色：\s*merchandiser\b/g, '分配角色：跟单/采购员')
+    .replace(/分配角色：\s*sales\b/g, '分配角色：普通业务员')
+    .replace(/分配角色：\s*owner\b/g, '分配角色：外贸经理');
 };
 
 export default function AuditLogPage() {
@@ -47,6 +61,8 @@ export default function AuditLogPage() {
   useEffect(() => {
     fetchLogs();
   }, [fetchLogs]);
+
+  useRealtimeRefresh(['*'], fetchLogs);
 
   const columns = [
     {
@@ -93,7 +109,7 @@ export default function AuditLogPage() {
     {
       title: '变更与操作详情',
       dataIndex: 'detail',
-      render: (v: string) => <span style={{ color: '#555' }}>{v || '-'}</span>,
+      render: (v: string) => <span style={{ color: 'var(--rk-text-secondary, #555)' }}>{formatDetailText(v)}</span>,
     },
   ];
 

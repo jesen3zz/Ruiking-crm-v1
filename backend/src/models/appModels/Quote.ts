@@ -86,6 +86,18 @@ const quoteSchema = new mongoose.Schema({
   totalGw: { type: Number, default: 0 },
   currency: { type: String, default: 'USD', uppercase: true, required: true },
   discount: { type: Number, default: 0 },
+  bankAccountId: { type: String, default: '' },
+  bankAccountSnapshot: {
+    id: { type: String, default: '' },
+    label: { type: String, default: '' },
+    currency: { type: String, default: '' },
+    beneficiary: { type: String, default: '' },
+    bankName: { type: String, default: '' },
+    bankAddress: { type: String, default: '' },
+    accountNo: { type: String, default: '' },
+    swiftCode: { type: String, default: '' },
+    notes: { type: String, default: '' },
+  },
   status: {
     type: String,
     enum: ['draft', 'pending', 'sent', 'accepted', 'declined', 'expired'],

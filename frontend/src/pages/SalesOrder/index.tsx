@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Card,
   Table,
@@ -44,17 +44,18 @@ import {
 import dayjs from 'dayjs';
 import { tradeGet, tradePost, tradePatch, tradeDelete, tradeDownload } from '@/request/tradeApi';
 import TradeDocumentEditor from '@/components/TradeDocumentEditor';
+import { useRealtimeRefresh } from '@/realtime/tradeRealtime';
 
 const { Text } = Typography;
 
 const STATUS_MAP: Record<string, { label: string; color: string; step: number }> = {
-  draft: { label: '草稿（跟单不可见）', color: 'default', step: 0 },
-  pending: { label: '待客户确认', color: 'default', step: 0 },
-  confirmed: { label: '客户已确认 → 已推跟单', color: 'blue', step: 1 },
+  draft: { label: '待收定金（未推跟单）', color: 'default', step: 0 },
+  pending: { label: '待收定金（未推跟单）', color: 'default', step: 0 },
+  confirmed: { label: '定金已收 → 已推跟单', color: 'blue', step: 1 },
   in_production: { label: '生产 / 采购跟单中', color: 'processing', step: 2 },
   ready_to_ship: { label: '货已备齐 · 待收尾款', color: 'orange', step: 3 },
-  balance_paid: { label: '尾款已确认 · 可出Invoice', color: 'green', step: 3 },
-  invoiced: { label: '已生成正式 Invoice', color: 'cyan', step: 4 },
+  balance_paid: { label: '尾款已确认 · 可出最终发票', color: 'green', step: 3 },
+  invoiced: { label: '已出最终正式发票', color: 'cyan', step: 4 },
   shipped: { label: '已发货完结', color: 'purple', step: 5 },
   delivered: { label: '已签收完结', color: 'purple', step: 5 },
   cancelled: { label: '已取消', color: 'red', step: 0 },
@@ -78,16 +79,36 @@ function getPiStepIndex(pi: any): number {
   return 0;
 }
 
+function isNewOrDraftPi(pi: any): boolean {
+  if (!pi) return false;
+  return ['draft', 'pending'].includes(pi.status);
+}
+
+function isActionHighlightPi(pi: any): boolean {
+  if (!pi) return false;
+  if (['shipped', 'delivered', 'cancelled'].includes(pi.status)) return false;
+  return (
+    ['ready_to_ship', 'balance_paid'].includes(pi.status) ||
+    Number(pi.taskProgress?.alerts || 0) > 0
+  );
+}
+
 export default function SalesOrderPI() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [list, setList] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Search & Filter states
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [clientFilter, setClientFilter] = useState<string>(searchParams.get('clientId') || '');
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [paymentFilter, setPaymentFilter] = useState<string>('');
   const [dateRange, setDateRange] = useState<any>(null);
+
+  // PI follow-up form inside progress drawer
+  const [followForm] = Form.useForm();
+  const [savingFollow, setSavingFollow] = useState(false);
 
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPi, setEditingPi] = useState<any>(null);
@@ -129,7 +150,14 @@ export default function SalesOrderPI() {
     fetchList();
   }, [fetchList]);
 
-  const openProgressDrawer = async (piId: string) => {
+  useRealtimeRefresh(['pi', 'fulfillment', 'invoice'], () => {
+    fetchList();
+    if (progressDrawer.open && progressDrawer.pi?._id) {
+      openProgressDrawer(progressDrawer.pi._id);
+    }
+  });
+
+  const openProgressDrawer = useCallback(async (piId: string) => {
     setProgressDrawer((prev) => ({ ...prev, open: true, loading: true }));
     const res: any = await tradeGet(`salesorder/progress/${piId}`);
     if (res?.success && res.result) {
@@ -143,6 +171,35 @@ export default function SalesOrderPI() {
       });
     } else {
       setProgressDrawer((prev) => ({ ...prev, loading: false }));
+    }
+  }, []);
+
+  useEffect(() => {
+    const piId = searchParams.get('piId');
+    const cid = searchParams.get('clientId');
+    if (cid !== null) {
+      setClientFilter(cid);
+    }
+    if (piId) {
+      openProgressDrawer(piId);
+    }
+  }, [searchParams, openProgressDrawer]);
+
+  const handleAddPiFollowUp = async () => {
+    if (!progressDrawer.pi?._id) return;
+    const values = await followForm.validateFields();
+    setSavingFollow(true);
+    try {
+      const res: any = await tradePost(`salesorder/followup/${progressDrawer.pi._id}`, {
+        content: values.content,
+        nextFollowDate: values.nextFollowDate ? values.nextFollowDate.toISOString() : undefined,
+      });
+      if (res?.success) {
+        followForm.resetFields();
+        await refreshAll(progressDrawer.pi._id);
+      }
+    } finally {
+      setSavingFollow(false);
     }
   };
 
@@ -223,27 +280,44 @@ export default function SalesOrderPI() {
     {
       title: 'PI No. / 版本',
       key: 'piNo',
-      width: 175,
-      render: (_: any, r: any) => (
-        <Space direction="vertical" size={2}>
-          <Button
-            type="link"
-            style={{ padding: 0, height: 'auto', fontWeight: 700 }}
-            onClick={() => openProgressDrawer(r._id)}
-          >
-            {r.piCode || `PI-${r.year}-${String(r.number).padStart(4, '0')}`}
-          </Button>
-          <Space size={4}>
-            <Tag color="geekblue">{`V${r.version || 1}`}</Tag>
-            {r.taskProgress?.alerts > 0 && <Tag color="red">变更待跟单确认</Tag>}
+      width: 195,
+      render: (_: any, r: any) => {
+        const isNew = isNewOrDraftPi(r);
+        const isAction = isActionHighlightPi(r);
+        return (
+          <Space direction="vertical" size={2}>
+            <Space size={4} wrap>
+              <Button
+                type="link"
+                style={{ padding: 0, height: 'auto', fontWeight: 700 }}
+                onClick={() => openProgressDrawer(r._id)}
+              >
+                {r.piCode || `PI-${r.year}-${String(r.number).padStart(4, '0')}`}
+              </Button>
+              {isNew && (
+                <Tag color="gold" style={{ margin: 0, fontWeight: 600 }}>
+                  <span className="ruiking-pulse-dot" />
+                  新做 PI
+                </Tag>
+              )}
+              {!isNew && isAction && (
+                <Tag color="blue" style={{ margin: 0, fontWeight: 600 }}>
+                  待推进
+                </Tag>
+              )}
+            </Space>
+            <Space size={4}>
+              <Tag color="geekblue">{`V${r.version || 1}`}</Tag>
+              {r.taskProgress?.alerts > 0 && <Tag color="red">变更待跟单确认</Tag>}
+            </Space>
+            {r.shippingTrackingNo && (
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                提单：{r.shippingTrackingNo}
+              </Text>
+            )}
           </Space>
-          {r.shippingTrackingNo && (
-            <Text type="secondary" style={{ fontSize: 11 }}>
-              提单：{r.shippingTrackingNo}
-            </Text>
-          )}
-        </Space>
-      ),
+        );
+      },
     },
     {
       title: '客户 / 业务员',
@@ -368,23 +442,43 @@ export default function SalesOrderPI() {
               menu={{
                 items: [
                   {
-                    key: 'pdf',
-                    label: '导出客户版 PDF（RUIKING 正式签章版，带产品图）',
+                    key: 'pdf_full',
+                    label: '导出客户版 PI — 全额版 (PDF)',
                     onClick: () =>
                       tradeDownload(
-                        `salesorder/export-pdf/${r._id}`,
-                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}.pdf`
+                        `salesorder/export-pdf/${r._id}?amountMode=full`,
+                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}_全额.pdf`
                       ),
                   },
                   {
-                    key: 'client',
-                    label: '导出客户版 Excel（仅 A~O 含产品图，隐藏底价）',
+                    key: 'pdf_deposit',
+                    label: `导出客户版 PI — 仅定金版 ${r.depositPercent ?? 30}% (PDF)`,
                     onClick: () =>
                       tradeDownload(
-                        `salesorder/export-excel/${r._id}`,
-                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}.xlsx`
+                        `salesorder/export-pdf/${r._id}?amountMode=deposit`,
+                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}_定金.pdf`
                       ),
                   },
+                  { type: 'divider' as const },
+                  {
+                    key: 'excel_full',
+                    label: '导出客户版 PI — 全额版 (Excel，隐藏底价)',
+                    onClick: () =>
+                      tradeDownload(
+                        `salesorder/export-excel/${r._id}?amountMode=full`,
+                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}_全额.xlsx`
+                      ),
+                  },
+                  {
+                    key: 'excel_deposit',
+                    label: `导出客户版 PI — 仅定金版 ${r.depositPercent ?? 30}% (Excel)`,
+                    onClick: () =>
+                      tradeDownload(
+                        `salesorder/export-excel/${r._id}?amountMode=deposit`,
+                        `${r.piCode || `PI-${r.year}-${r.number}`}_V${r.version || 1}_定金.xlsx`
+                      ),
+                  },
+                  { type: 'divider' as const },
                   {
                     key: 'packing',
                     label: '导出箱单 Packing List (PDF)',
@@ -407,25 +501,35 @@ export default function SalesOrderPI() {
               }}
             >
               <Button size="small" icon={<FileExcelOutlined />}>
-                导出单证 <DownOutlined />
+                导出 PI / 单证 <DownOutlined />
               </Button>
             </Dropdown>
 
-            {isDraft && (
+            {isDraft && Number(r.depositPercent ?? 30) > 0 && (
+              <Button
+                size="small"
+                type="primary"
+                icon={<DollarOutlined />}
+                onClick={() => openPayModal(r, 'deposit')}
+              >
+                确认定金并推跟单
+              </Button>
+            )}
+
+            {isDraft && Number(r.depositPercent ?? 30) === 0 && (
               <Popconfirm
-                title="确认客户已签回此 PI？"
-                description="确认后将自动按产品与采购来源推送至跟单工作台！"
+                title="此单定金比例为 0%（免定金），确定直接推送至跟单工作台？"
                 onConfirm={() => handleConfirmCustomer(r)}
               >
                 <Button size="small" type="primary" icon={<SendOutlined />}>
-                  客户确认并推跟单
+                  免定金推跟单
                 </Button>
               </Popconfirm>
             )}
 
             {!isDraft && !r.depositConfirmed && !isLocked && (
               <Button size="small" icon={<DollarOutlined />} onClick={() => openPayModal(r, 'deposit')}>
-                确认定金
+                补录定金
               </Button>
             )}
 
@@ -499,7 +603,19 @@ export default function SalesOrderPI() {
   const activePi = progressDrawer.pi;
   const activeStep = getPiStepIndex(activePi);
 
+  const clientOptions = Array.from(
+    new Map(
+      list
+        .filter((r) => r.client?._id)
+        .map((r) => [String(r.client._id), { value: String(r.client._id), label: r.client.name }])
+    ).values()
+  );
+
   const filteredList = list.filter((r) => {
+    if (clientFilter) {
+      const cid = typeof r.client === 'object' && r.client ? String(r.client._id) : String(r.client || '');
+      if (cid !== clientFilter) return false;
+    }
     if (statusFilter && r.status !== statusFilter) return false;
     if (paymentFilter === 'deposit_unpaid' && r.depositConfirmed) return false;
     if (paymentFilter === 'deposit_paid' && !r.depositConfirmed) return false;
@@ -532,9 +648,13 @@ export default function SalesOrderPI() {
 
   const resetFilters = () => {
     setSearchKeyword('');
+    setClientFilter('');
     setStatusFilter('');
     setPaymentFilter('');
     setDateRange(null);
+    if (searchParams.get('clientId') || searchParams.get('piId')) {
+      setSearchParams({});
+    }
   };
 
   return (
@@ -566,9 +686,9 @@ export default function SalesOrderPI() {
             gap: 10,
             marginBottom: 14,
             padding: '10px 12px',
-            background: '#fafafa',
+            background: 'var(--rk-bg-subtle, #fafafa)',
             borderRadius: 6,
-            border: '1px solid #f0f0f0',
+            border: '1px solid var(--rk-border, #f0f0f0)',
           }}
         >
           <Input.Search
@@ -577,6 +697,16 @@ export default function SalesOrderPI() {
             style={{ width: 320 }}
             value={searchKeyword}
             onChange={(e) => setSearchKeyword(e.target.value)}
+          />
+          <Select
+            allowClear
+            showSearch
+            optionFilterProp="label"
+            placeholder="按客户筛选 PI"
+            style={{ width: 180 }}
+            value={clientFilter || undefined}
+            onChange={(v) => setClientFilter(v || '')}
+            options={clientOptions}
           />
           <Select
             allowClear
@@ -607,21 +737,52 @@ export default function SalesOrderPI() {
             value={dateRange}
             onChange={(vals) => setDateRange(vals)}
           />
-          {(searchKeyword || statusFilter || paymentFilter || dateRange) && (
+          {(searchKeyword || clientFilter || statusFilter || paymentFilter || dateRange) && (
             <Button onClick={resetFilters}>重置检索</Button>
           )}
         </div>
+        <Space wrap size={[8, 8]} style={{ marginBottom: 12 }}>
+          <Tag
+            color="gold"
+            style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 13, fontWeight: 600 }}
+            onClick={() => setStatusFilter(statusFilter === 'draft' ? '' : 'draft')}
+          >
+            <span className="ruiking-pulse-dot" />
+            待收定金 PI：{list.filter((p) => isNewOrDraftPi(p)).length} 单
+          </Tag>
+          <Tag
+            color="processing"
+            style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 13 }}
+            onClick={() => setStatusFilter(statusFilter === 'in_production' ? '' : 'in_production')}
+          >
+            定金已收 / 生产中：{list.filter((p) => ['confirmed', 'in_production'].includes(p.status)).length} 单
+          </Tag>
+          <Tag
+            color="orange"
+            style={{ cursor: 'pointer', padding: '4px 10px', fontSize: 13, fontWeight: 600 }}
+            onClick={() => setStatusFilter(statusFilter === 'ready_to_ship' ? '' : 'ready_to_ship')}
+          >
+            货齐待尾款 / 待出最终发票：{list.filter((p) => ['ready_to_ship', 'balance_paid'].includes(p.status)).length} 单
+          </Tag>
+        </Space>
         <Alert
           type="info"
           showIcon
           style={{ marginBottom: 16 }}
-          message="点击任意 PI 单号或【看进度】，即可展开 6 步全流程执行进度抽屉，实时查看每款产品的生产/采购跟单进度、定金/尾款确认记录、正式 Invoice 与提单发货状态。"
+          message="流程：先新建 PI 并导出「全额版」或「仅定金版」发给客户 → 收到定金后点击【确认定金并推跟单】，系统才自动推送给跟单排产/采购 → 备货完工后催收尾款 → 生成最终正式发票 (Commercial Invoice) 并登记发货。"
         />
         <Table
           rowKey="_id"
           loading={loading}
           columns={columns}
           dataSource={filteredList}
+          rowClassName={(r: any) =>
+            isNewOrDraftPi(r)
+              ? 'row-highlight-new-pi'
+              : isActionHighlightPi(r)
+              ? 'row-highlight-action-pi'
+              : ''
+          }
           pagination={{ pageSize: 10 }}
           scroll={{ x: 1280 }}
         />
@@ -650,14 +811,14 @@ export default function SalesOrderPI() {
               style={{ marginBottom: 24 }}
               items={[
                 {
-                  title: '1. 创建 PI',
+                  title: '1. 创建并发送 PI',
                   description: activePi.created ? dayjs(activePi.created).format('MM-DD HH:mm') : '',
                 },
                 {
-                  title: '2. 客户确认',
-                  description: activePi.customerConfirmedAt
-                    ? dayjs(activePi.customerConfirmedAt).format('MM-DD HH:mm')
-                    : '草稿(跟单不可见)',
+                  title: '2. 确认定金推跟单',
+                  description: activePi.depositConfirmed
+                    ? `定金已收 (${dayjs(activePi.depositPaidAt).format('MM-DD')})`
+                    : '未收定金(未推跟单)',
                 },
                 {
                   title: '3. 生产/采购跟单',
@@ -742,7 +903,7 @@ export default function SalesOrderPI() {
               dataSource={progressDrawer.tasks}
               locale={{
                 emptyText:
-                  '该 PI 尚未由客户确认，暂未生成跟单任务。点击下方【客户确认并推跟单】后将立即同步至跟单工作台。',
+                  '该 PI 尚未确认收到定金，暂未推送至跟单端。先导出「全额版」或「仅定金版」PI 发给客户，收到定金后点击下方【确认定金并推跟单】将立即同步至跟单工作台。',
               }}
               columns={[
                 { title: '跟单号', dataIndex: 'taskNo', width: 140 },
@@ -796,20 +957,25 @@ export default function SalesOrderPI() {
 
             <Divider />
             <Space wrap>
-              {['draft', 'pending'].includes(activePi.status) && (
+              {['draft', 'pending'].includes(activePi.status) && Number(activePi.depositPercent ?? 30) > 0 && (
+                <Button type="primary" icon={<DollarOutlined />} onClick={() => openPayModal(activePi, 'deposit')}>
+                  确认定金并推跟单
+                </Button>
+              )}
+              {['draft', 'pending'].includes(activePi.status) && Number(activePi.depositPercent ?? 30) === 0 && (
                 <Popconfirm
-                  title="确认客户已签回此 PI 并推送跟单？"
+                  title="免定金直接推送至跟单工作台？"
                   onConfirm={() => handleConfirmCustomer(activePi)}
                 >
                   <Button type="primary" icon={<SendOutlined />}>
-                    客户确认并推跟单
+                    免定金推跟单
                   </Button>
                 </Popconfirm>
               )}
               {!['draft', 'pending', 'invoiced', 'shipped', 'delivered'].includes(activePi.status) &&
                 !activePi.depositConfirmed && (
                   <Button icon={<DollarOutlined />} onClick={() => openPayModal(activePi, 'deposit')}>
-                    微信确认定金
+                    补录定金
                   </Button>
                 )}
               {!['draft', 'pending', 'invoiced', 'shipped', 'delivered'].includes(activePi.status) &&
@@ -828,7 +994,7 @@ export default function SalesOrderPI() {
                   icon={<FileDoneOutlined />}
                   onClick={() => handleConvertInvoice(activePi)}
                 >
-                  生成正式 Invoice
+                  生成最终正式发票
                 </Button>
               )}
               {activePi.convertedInvoice && (
@@ -836,7 +1002,7 @@ export default function SalesOrderPI() {
                   icon={<EyeOutlined />}
                   onClick={() => navigate(`/invoice/read/${activePi.convertedInvoice}`)}
                 >
-                  查看正式发票
+                  查看最终正式发票
                 </Button>
               )}
               {activePi.convertedInvoice && activePi.status !== 'shipped' && (
@@ -855,12 +1021,22 @@ export default function SalesOrderPI() {
                 icon={<FileExcelOutlined />}
                 onClick={() =>
                   tradeDownload(
-                    `salesorder/export-pdf/${activePi._id}`,
-                    `${activePi.piCode || `PI-${activePi.year}-${activePi.number}`}.pdf`
+                    `salesorder/export-pdf/${activePi._id}?amountMode=full`,
+                    `${activePi.piCode || `PI-${activePi.year}-${activePi.number}`}_全额.pdf`
                   )
                 }
               >
-                导出 PI (PDF)
+                导出全额 PI (PDF)
+              </Button>
+              <Button
+                onClick={() =>
+                  tradeDownload(
+                    `salesorder/export-pdf/${activePi._id}?amountMode=deposit`,
+                    `${activePi.piCode || `PI-${activePi.year}-${activePi.number}`}_定金.pdf`
+                  )
+                }
+              >
+                导出仅定金 PI (PDF)
               </Button>
               <Button
                 onClick={() =>
@@ -873,6 +1049,56 @@ export default function SalesOrderPI() {
                 导出箱单 (PDF)
               </Button>
             </Space>
+
+            <Divider titlePlacement="start" style={{ marginTop: 24 }}>
+              业务员 PI 跟进记录（继续跟进）
+            </Divider>
+            <Form form={followForm} layout="vertical" style={{ marginBottom: 14 }}>
+              <Form.Item
+                name="content"
+                style={{ marginBottom: 8 }}
+                rules={[{ required: true, message: '请输入本次跟进内容' }]}
+              >
+                <Input.TextArea
+                  rows={2}
+                  placeholder="记录本单 PI 跟进情况（如：已发新版 PI 给客户、催收 30% 定金、确认装柜日期...）"
+                />
+              </Form.Item>
+              <Space>
+                <Form.Item name="nextFollowDate" style={{ marginBottom: 0 }}>
+                  <DatePicker placeholder="计划下次跟进日（选填）" />
+                </Form.Item>
+                <Button type="primary" loading={savingFollow} onClick={handleAddPiFollowUp}>
+                  保存跟进记录
+                </Button>
+              </Space>
+            </Form>
+            {(activePi.followUpLogs || []).length > 0 ? (
+              <Timeline
+                items={(activePi.followUpLogs || []).map((log: any, idx: number) => ({
+                  key: idx,
+                  color: idx === 0 ? 'green' : 'gray',
+                  children: (
+                    <div style={{ fontSize: 12 }}>
+                      <Text strong>{log.createdByName || '业务员'}</Text>
+                      <Text type="secondary" style={{ marginLeft: 6 }}>
+                        {log.createdAt ? dayjs(log.createdAt).format('YYYY-MM-DD HH:mm') : ''}
+                      </Text>
+                      {log.nextFollowDate && (
+                        <Tag color="orange" style={{ marginLeft: 6, fontSize: 11 }}>
+                          下次跟进：{dayjs(log.nextFollowDate).format('YYYY-MM-DD')}
+                        </Tag>
+                      )}
+                      <div style={{ marginTop: 2, whiteSpace: 'pre-wrap' }}>{log.content}</div>
+                    </div>
+                  ),
+                }))}
+              />
+            ) : (
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                暂无本单跟进记录，在上方添加第一条吧。
+              </Text>
+            )}
 
             <Divider orientation="left" style={{ marginTop: 24 }}>
               操作溯源记录（谁在什么时候干了什么）
@@ -914,11 +1140,21 @@ export default function SalesOrderPI() {
       />
 
       <Modal
-        title={payModal.type === 'deposit' ? '微信打款确认 — 登记定金' : '微信打款确认 — 登记尾款'}
+        title={
+          payModal.type === 'deposit'
+            ? ['draft', 'pending'].includes(payModal.pi?.status)
+              ? '确认收到定金并自动推送至跟单工作台'
+              : '微信打款确认 — 登记定金'
+            : '微信打款确认 — 登记尾款'
+        }
         open={payModal.open}
         onCancel={() => setPayModal({ open: false, type: 'deposit', pi: null })}
         onOk={handleSubmitPayment}
-        okText="确认已到账"
+        okText={
+          payModal.type === 'deposit' && ['draft', 'pending'].includes(payModal.pi?.status)
+            ? '确认定金到账并推跟单'
+            : '确认已到账'
+        }
       >
         <Form form={payForm} layout="vertical">
           <Form.Item name="amount" label="到账金额 (USD)" rules={[{ required: true }]}>

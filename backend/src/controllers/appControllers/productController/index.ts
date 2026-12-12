@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
@@ -12,17 +13,16 @@ import type { AuthenticatedRequest } from '@/types/common';
 const uploadDir = path.join(__dirname, '../../../public/uploads/products');
 fs.mkdirSync(uploadDir, { recursive: true });
 
-const imageStorage = multer.diskStorage({
-  destination: (_req: any, _file: any, cb: any) => cb(null, uploadDir),
-  filename: (_req: any, file: any, cb: any) => {
-    const ext = path.extname(file.originalname || '.png').toLowerCase() || '.png';
-    cb(null, `prod_${Date.now()}_${Math.random().toString(36).slice(2, 8)}${ext}`);
-  },
-});
-
 const imageUpload = multer({
-  storage: imageStorage,
+  storage: multer.memoryStorage(),
   limits: { fileSize: 8 * 1024 * 1024 },
+  fileFilter: (_req: any, file: any, cb: any) => {
+    if (file?.mimetype && file.mimetype.startsWith('image/')) {
+      cb(null, true);
+    } else {
+      cb(new Error('仅支持上传图片文件'));
+    }
+  },
 }).single('file');
 
 const excelUpload = multer({
@@ -177,20 +177,32 @@ function modelController() {
         });
       }
       const file = (req as any).file;
-      if (!file) {
+      if (!file || !file.buffer) {
         return res.status(400).json({
           success: false,
           result: null,
           message: '请选择要上传的图片文件',
         });
       }
+      // Content-hash deduplication: identical product photos reuse the same file on disk
+      const hash = crypto.createHash('sha256').update(file.buffer).digest('hex').slice(0, 16);
+      const rawExt = path.extname(file.originalname || '.jpg').toLowerCase();
+      const ext = ['.jpg', '.jpeg', '.png', '.gif', '.webp'].includes(rawExt) ? rawExt : '.jpg';
+      const filename = `prod_${hash}${ext}`;
+      const fullPath = path.join(uploadDir, filename);
+      const deduplicated = fs.existsSync(fullPath);
+      if (!deduplicated) {
+        fs.writeFileSync(fullPath, file.buffer);
+      }
       return res.status(200).json({
         success: true,
         result: {
-          filename: file.filename,
-          url: `/uploads/products/${file.filename}`,
+          filename,
+          url: `/uploads/products/${filename}`,
+          size: file.buffer.length,
+          deduplicated,
         },
-        message: '图片上传成功',
+        message: deduplicated ? '图片秒传成功（已复用去重文件）' : '图片上传成功',
       });
     });
   };

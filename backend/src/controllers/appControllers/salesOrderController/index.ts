@@ -7,6 +7,7 @@ const { increaseBySettingKey } = require('@/middlewares/settings');
 const { buildTradeDocumentWorkbook } = require('@/services/piExcelExport');
 const { generateTradePdfBuffer } = require('@/services/piPdfExport');
 const { generatePackingListPdfBuffer } = require('@/services/fulfillmentExport');
+const { getTradeProfile, resolveBankAccount } = require('@/services/tradeProfileService');
 const { logActivity } = require('@/services/auditLogger');
 
 import type { Request, Response } from 'express';
@@ -263,6 +264,9 @@ function modelController() {
     const expiredDate = body.expiredDate
       ? new Date(body.expiredDate)
       : new Date(piDate.getTime() + validDays * 24 * 3600 * 1000);
+    const currency = body.currency || 'USD';
+    const profile = await getTradeProfile();
+    const selectedBank = resolveBankAccount(profile, body.bankAccountId, currency);
 
     const doc = await new Model({
       client: resolveRef(body.client),
@@ -278,6 +282,7 @@ function modelController() {
       validDays,
       tradeTerm:
         body.tradeTerm ||
+        profile.defaultTradeTerm ||
         'EXW: RUIKING Facility, No.19 Runke Road, Zhongxin Town, District, ZengCheng Guangzhou, China.',
       exchangeRate,
       markupFactor,
@@ -292,8 +297,10 @@ function modelController() {
       total,
       totalCbm,
       totalGw,
-      currency: body.currency || 'USD',
+      currency,
       discount,
+      bankAccountId: selectedBank?.id || body.bankAccountId || '',
+      bankAccountSnapshot: selectedBank || undefined,
       depositPercent,
       depositAmount,
       status: 'draft',
@@ -357,6 +364,15 @@ function modelController() {
 
     const alreadyConfirmed = PI_CONFIRMED_STATUSES.includes(existing.status);
     const nextVersion = alreadyConfirmed ? (existing.version || 1) + 1 : existing.version || 1;
+    const nextCurrency = body.currency || existing.currency || 'USD';
+    let bankAccountId = existing.bankAccountId || '';
+    let bankAccountSnapshot = existing.bankAccountSnapshot;
+    if (body.bankAccountId !== undefined) {
+      const profile = await getTradeProfile();
+      const resolved = resolveBankAccount(profile, body.bankAccountId, nextCurrency);
+      bankAccountId = resolved?.id || body.bankAccountId || '';
+      bankAccountSnapshot = resolved || undefined;
+    }
 
     const updated = await Model.findOneAndUpdate(
       { _id: existing._id },
@@ -381,8 +397,10 @@ function modelController() {
           total,
           totalCbm,
           totalGw,
-          currency: body.currency || existing.currency || 'USD',
+          currency: nextCurrency,
           discount,
+          bankAccountId,
+          bankAccountSnapshot,
           depositPercent,
           depositAmount,
           version: nextVersion,
@@ -426,10 +444,18 @@ function modelController() {
       return res.status(404).json({ success: false, result: null, message: '未找到该 PI' });
     }
     if (!pi.items || pi.items.length === 0) {
-      return res.status(400).json({ success: false, result: null, message: 'PI 产品明细为空，无法确认' });
+      return res.status(400).json({ success: false, result: null, message: 'PI 产品明细为空，无法推单' });
     }
     if (PI_CONFIRMED_STATUSES.includes(pi.status)) {
-      return res.status(400).json({ success: false, result: null, message: '该 PI 已经确认过了' });
+      return res.status(400).json({ success: false, result: null, message: '该 PI 已经推送至跟单端了' });
+    }
+    const depositPercent = Number(pi.depositPercent ?? 30);
+    if (depositPercent > 0 && !pi.depositConfirmed) {
+      return res.status(400).json({
+        success: false,
+        result: null,
+        message: '需先确认收到客户定金后才会推单至跟单端（请点击【确认定金并推跟单】；若免定金请先将定金比例设为 0%）',
+      });
     }
 
     pi.status = 'confirmed';
@@ -441,7 +467,7 @@ function modelController() {
 
     await logActivity(req, {
       module: 'pi',
-      action: '客户确认 PI 并推跟单',
+      action: '免定金确认 PI 并推跟单',
       targetId: String(pi._id),
       piId: String(pi._id),
       targetLabel: pi.piCode || `PI-${pi.year}-${pi.number}`,
@@ -451,7 +477,7 @@ function modelController() {
     return res.status(200).json({
       success: true,
       result: pi,
-      message: '客户已确认 PI，订单明细与采购来源已自动推送至跟单工作台！',
+      message: '已确认 PI 并自动推送至跟单工作台！',
     });
   };
 
@@ -463,25 +489,45 @@ function modelController() {
     if (!pi) {
       return res.status(404).json({ success: false, result: null, message: '未找到该 PI' });
     }
+    if (!pi.items || pi.items.length === 0) {
+      return res.status(400).json({ success: false, result: null, message: 'PI 产品明细为空，无法确认定金并推单' });
+    }
 
     const { amount, remark = '' } = req.body || {};
+    const wasUnpushed = !PI_CONFIRMED_STATUSES.includes(pi.status);
     pi.depositConfirmed = true;
     pi.depositPaidAmount = Number(amount ?? pi.depositAmount ?? 0);
     pi.depositPaidAt = new Date();
     pi.depositRemark = String(remark || '微信工作通知确认已收定金');
+    if (wasUnpushed) {
+      pi.status = 'confirmed';
+      pi.customerConfirmedAt = new Date();
+    }
     pi.updated = new Date();
     await pi.save();
 
+    if (wasUnpushed) {
+      await syncFulfillmentTasksForPI(pi, false);
+    }
+
     await logActivity(req, {
       module: 'pi',
-      action: '微信确认已收定金',
+      action: wasUnpushed ? '确认收到定金并推跟单' : '微信确认已收定金',
       targetId: String(pi._id),
       piId: String(pi._id),
       targetLabel: pi.piCode || `PI-${pi.year}-${pi.number}`,
-      detail: `定金实收 $${pi.depositPaidAmount}；${pi.depositRemark}`,
+      detail: wasUnpushed
+        ? `定金实收 ${pi.depositPaidAmount} ${pi.currency || 'USD'}；${pi.depositRemark}；已自动拆分 ${(pi.items || []).length} 条跟单任务推送至跟单工作台`
+        : `定金实收 ${pi.depositPaidAmount} ${pi.currency || 'USD'}；${pi.depositRemark}`,
     });
 
-    return res.status(200).json({ success: true, result: pi, message: '定金已确认留痕' });
+    return res.status(200).json({
+      success: true,
+      result: pi,
+      message: wasUnpushed
+        ? '定金已确认到账！订单已自动拆分推送至跟单工作台！'
+        : '定金已确认留痕',
+    });
   };
 
   methods.confirmBalance = async (req: Request, res: Response) => {
@@ -628,8 +674,10 @@ function modelController() {
       return res.status(404).json({ success: false, result: null, message: '未找到该 PI' });
     }
     const includeInternal = req.query.internal === '1';
-    const wb = await buildTradeDocumentWorkbook(pi, 'PROFORMA INVOICE', includeInternal);
-    const fileName = `${pi.piCode || `PI-${pi.year}-${pi.number}`}_V${pi.version || 1}${includeInternal ? '_INTERNAL' : ''}.xlsx`;
+    const amountMode = req.query.amountMode === 'deposit' ? 'deposit' : 'full';
+    const wb = await buildTradeDocumentWorkbook(pi, 'PROFORMA INVOICE', includeInternal, { amountMode });
+    const modeSuffix = amountMode === 'deposit' ? '_DEPOSIT' : '';
+    const fileName = `${pi.piCode || `PI-${pi.year}-${pi.number}`}_V${pi.version || 1}${modeSuffix}${includeInternal ? '_INTERNAL' : ''}.xlsx`;
     res.setHeader(
       'Content-Type',
       'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
@@ -647,8 +695,10 @@ function modelController() {
     if (!pi) {
       return res.status(404).json({ success: false, result: null, message: '未找到该 PI' });
     }
-    const buffer = await generateTradePdfBuffer(pi, 'PROFORMA INVOICE');
-    const fileName = `${pi.piCode || `PI-${pi.year}-${pi.number}`}_V${pi.version || 1}.pdf`;
+    const amountMode = req.query.amountMode === 'deposit' ? 'deposit' : 'full';
+    const buffer = await generateTradePdfBuffer(pi, 'PROFORMA INVOICE', { amountMode });
+    const modeSuffix = amountMode === 'deposit' ? '_DEPOSIT' : '';
+    const fileName = `${pi.piCode || `PI-${pi.year}-${pi.number}`}_V${pi.version || 1}${modeSuffix}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(fileName)}"`);
     res.send(buffer);
@@ -771,6 +821,10 @@ function modelController() {
     const scopeFilter = buildScopeFilter('SalesOrder', req);
     const andClauses: any[] = [{ removed: false }];
     if (scopeFilter && Object.keys(scopeFilter).length > 0) andClauses.push(scopeFilter);
+    const clientId = String(req.query.clientId || '').trim();
+    if (clientId && mongoose.isValidObjectId(clientId)) {
+      andClauses.push({ client: clientId });
+    }
     const query = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
 
     const pis: any[] = await Model.find(query).sort({ created: -1 }).limit(100).exec();
@@ -848,6 +902,54 @@ function modelController() {
       success: true,
       result: enriched,
       message: 'PI 列表加载成功',
+    });
+  };
+
+  methods.addFollowUp = async (req: Request, res: Response) => {
+    const scopeFilter = buildScopeFilter('SalesOrder', req);
+    const { content, nextFollowDate } = req.body || {};
+    if (!content || !String(content).trim()) {
+      return res.status(400).json({ success: false, result: null, message: '请填写跟进内容' });
+    }
+    const admin = (req as AuthenticatedRequest).admin as any;
+    const logEntry = {
+      content: String(content).trim(),
+      nextFollowDate: nextFollowDate ? new Date(nextFollowDate) : undefined,
+      createdByName: admin?.name || '业务员',
+      createdBy: admin?._id,
+      createdAt: new Date(),
+    };
+
+    const andClauses: any[] = [{ _id: req.params.id, removed: false }];
+    if (scopeFilter && Object.keys(scopeFilter).length > 0) andClauses.push(scopeFilter);
+    const query = andClauses.length === 1 ? andClauses[0] : { $and: andClauses };
+
+    const result = await Model.findOneAndUpdate(
+      query,
+      {
+        $push: { followUpLogs: { $each: [logEntry], $position: 0 } },
+        $set: { updated: new Date() },
+      },
+      { new: true }
+    ).exec();
+
+    if (!result) {
+      return res.status(404).json({ success: false, result: null, message: '未找到该 PI 或无权限操作' });
+    }
+
+    await logActivity(req, {
+      module: 'pi',
+      action: '记录 PI 跟进进度',
+      targetId: String(result._id),
+      piId: String(result._id),
+      targetLabel: result.piCode || `PI-${result.year}-${result.number}`,
+      detail: String(content).trim().slice(0, 120),
+    });
+
+    return res.status(200).json({
+      success: true,
+      result,
+      message: 'PI 跟进记录已保存',
     });
   };
 

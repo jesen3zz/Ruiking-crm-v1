@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { useSelector } from 'react-redux';
 import {
   Card,
   Table,
@@ -27,9 +28,12 @@ import {
   FileTextOutlined,
   ShoppingOutlined,
   MessageOutlined,
+  UserOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import { selectCurrentAdmin } from '@/redux/auth/selectors';
 import { tradeGet, tradePost, tradePatch, tradeDelete } from '@/request/tradeApi';
+import { useRealtimeRefresh } from '@/realtime/tradeRealtime';
 import AutoCompleteAsync from '@/components/AutoCompleteAsync';
 import TradeDocumentEditor from '@/components/TradeDocumentEditor';
 
@@ -44,7 +48,12 @@ const LEAD_STATUS: Record<string, { label: string; color: string }> = {
 
 export default function LeadPage() {
   const navigate = useNavigate();
+  const currentAdmin: any = useSelector(selectCurrentAdmin);
+  const isOwner = (currentAdmin?.role || 'owner') === 'owner';
+
   const [list, setList] = useState<any[]>([]);
+  const [salesUsers, setSalesUsers] = useState<any[]>([]);
+  const [salesFilter, setSalesFilter] = useState<string>('');
   const [loading, setLoading] = useState(false);
   const [searchText, setSearchText] = useState('');
 
@@ -102,10 +111,24 @@ export default function LeadPage() {
     fetchList();
   }, [fetchList]);
 
+  useRealtimeRefresh(['lead', 'client', 'quote', 'pi'], fetchList);
+
+  useEffect(() => {
+    if (!isOwner) return;
+    tradeGet('admin/list').then((res: any) => {
+      if (res?.success && Array.isArray(res.result)) {
+        setSalesUsers(res.result.filter((u: any) => u.role === 'owner' || u.role === 'sales'));
+      }
+    });
+  }, [isOwner]);
+
   const openCreate = () => {
     setEditing(null);
     form.resetFields();
-    form.setFieldsValue({ status: 'new' });
+    form.setFieldsValue({
+      status: 'new',
+      ...(isOwner && currentAdmin?._id ? { assigned: currentAdmin._id } : {}),
+    });
     setModalOpen(true);
   };
 
@@ -114,6 +137,9 @@ export default function LeadPage() {
     form.setFieldsValue({
       ...r,
       client: typeof r.client === 'object' && r.client ? r.client._id : r.client,
+      assigned:
+        (typeof r.assigned === 'object' && r.assigned ? r.assigned._id : r.assigned) ||
+        (typeof r.createdBy === 'object' && r.createdBy ? r.createdBy._id : r.createdBy),
     });
     setModalOpen(true);
   };
@@ -197,12 +223,22 @@ export default function LeadPage() {
   };
 
   const filtered = list.filter((l) => {
+    if (isOwner && salesFilter) {
+      const assignedId = typeof l.assigned === 'object' && l.assigned ? l.assigned._id : l.assigned;
+      const createdById =
+        typeof l.createdBy === 'object' && l.createdBy ? l.createdBy._id : l.createdBy;
+      if (String(assignedId || '') !== salesFilter && String(createdById || '') !== salesFilter) {
+        return false;
+      }
+    }
     if (!searchText.trim()) return true;
     const kw = searchText.toLowerCase();
     return (
       String(l.firstName || '').toLowerCase().includes(kw) ||
       String(l.company || '').toLowerCase().includes(kw) ||
       String(l.client?.name || '').toLowerCase().includes(kw) ||
+      String(l.assigned?.name || '').toLowerCase().includes(kw) ||
+      String(l.createdBy?.name || '').toLowerCase().includes(kw) ||
       String(l.email || '').toLowerCase().includes(kw) ||
       String(l.notes || '').toLowerCase().includes(kw)
     );
@@ -227,6 +263,25 @@ export default function LeadPage() {
           )}
         </div>
       ),
+    },
+    {
+      title: '归属业务员 / 创建人',
+      key: 'owner',
+      width: 140,
+      render: (_: any, r: any) => {
+        const ownerName = r.assigned?.name || r.createdBy?.name || '未分配';
+        const creatorName = r.createdBy?.name;
+        return (
+          <div>
+            <Tag color="geekblue" icon={<UserOutlined />}>
+              {ownerName}
+            </Tag>
+            {creatorName && creatorName !== ownerName && (
+              <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>创建：{creatorName}</div>
+            )}
+          </div>
+        );
+      },
     },
     {
       title: '联系人 / 国家',
@@ -317,12 +372,32 @@ export default function LeadPage() {
   return (
     <div style={{ padding: '20px 24px' }}>
       <Card
-        title="销售线索（商机）管理"
+        title={
+          <Space>
+            <span>销售线索（商机）管理</span>
+            <Tag color={isOwner ? 'purple' : 'blue'}>
+              {isOwner ? '外贸经理 · 可查看全部线索' : '普通业务员 · 仅显示本人线索'}
+            </Tag>
+          </Space>
+        }
         extra={
           <Space wrap>
+            {isOwner && (
+              <Select
+                allowClear
+                placeholder="按业务员筛选（全部）"
+                style={{ width: 170 }}
+                value={salesFilter || undefined}
+                onChange={(v) => setSalesFilter(v || '')}
+                options={salesUsers.map((u: any) => ({
+                  value: u._id,
+                  label: `${u.name} (${u.role === 'owner' ? '经理' : '业务'})`,
+                }))}
+              />
+            )}
             <Input.Search
               allowClear
-              placeholder="搜客户 / 联系人 / 意向备注..."
+              placeholder="搜客户 / 联系人 / 业务员 / 意向..."
               style={{ width: 220 }}
               value={searchText}
               onChange={(e) => setSearchText(e.target.value)}
@@ -372,6 +447,18 @@ export default function LeadPage() {
               placeholder="选择已有客户或留空"
             />
           </Form.Item>
+          {isOwner && (
+            <Form.Item name="assigned" label="归属业务员（外贸经理可指派）">
+              <Select
+                allowClear
+                placeholder="默认归属当前创建人"
+                options={salesUsers.map((u: any) => ({
+                  value: u._id,
+                  label: `${u.name} (${u.email})`,
+                }))}
+              />
+            </Form.Item>
+          )}
           <Form.Item
             name="firstName"
             label="联系人姓名"

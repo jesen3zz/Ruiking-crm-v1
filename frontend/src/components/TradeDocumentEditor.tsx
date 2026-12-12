@@ -26,11 +26,13 @@ import {
   ShoppingCartOutlined,
   CalculatorOutlined,
   PictureOutlined,
+  SyncOutlined,
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { selectCurrentAdmin } from '@/redux/auth/selectors';
 import AutoCompleteAsync from '@/components/AutoCompleteAsync';
 import { tradeGet, resolveFileUrl } from '@/request/tradeApi';
+import { POPULAR_CURRENCIES, getCurrencyMeta } from '@/utils/currencies';
 
 const { Text } = Typography;
 
@@ -54,8 +56,14 @@ export default function TradeDocumentEditor({
 }: TradeDocEditorProps) {
   const currentAdmin: any = useSelector(selectCurrentAdmin);
   const [form] = Form.useForm();
+  const activeCurrency = Form.useWatch('currency', form) || 'USD';
+  const activeCurrencyMeta = getCurrencyMeta(activeCurrency);
   const [items, setItems] = useState<any[]>([]);
   const [products, setProducts] = useState<any[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<any[]>([]);
+  const [liveCurrencies, setLiveCurrencies] = useState<any[]>([]);
+  const [rateSource, setRateSource] = useState<string>('');
+  const [refreshingRates, setRefreshingRates] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Product picker modal
@@ -98,12 +106,55 @@ export default function TradeDocumentEditor({
     setSpecModal({ open: false, rowKey: '', rows: [] });
   };
 
+  const loadLiveRates = async (forceRefresh = false, autoApplyIfNew = false) => {
+    setRefreshingRates(true);
+    try {
+      const res: any = await tradeGet(`exchange-rates${forceRefresh ? '?refresh=1' : ''}`);
+      if (res?.success && res.result?.currencies) {
+        const list = res.result.currencies;
+        setLiveCurrencies(list);
+        setRateSource(res.result.provider || '免费实时汇率');
+        const curCode = String(form.getFieldValue('currency') || 'USD').toUpperCase();
+        const found = list.find((c: any) => c.code === curCode);
+        if (found?.rmbPerUnit && (forceRefresh || autoApplyIfNew)) {
+          form.setFieldsValue({ exchangeRate: found.rmbPerUnit });
+          if (forceRefresh) {
+            message.success(`已刷新实时汇率：1 ${curCode} = ${found.rmbPerUnit} RMB`);
+          }
+        }
+      }
+    } finally {
+      setRefreshingRates(false);
+    }
+  };
+
   useEffect(() => {
     if (!open) return;
-    // Load product catalog for picker & supplier switching
+    // Load product catalog, configured receiving bank accounts, and live free exchange rates
     tradeGet('product/list?items=200&sortBy=created&sortValue=-1').then((res: any) => {
       if (res?.success && Array.isArray(res.result)) {
         setProducts(res.result);
+      }
+    });
+    loadLiveRates(false, !initialDoc);
+    tradeGet('trade-profile').then((res: any) => {
+      if (res?.success && res.result) {
+        const list = Array.isArray(res.result.bankAccounts) ? res.result.bankAccounts : [];
+        setBankAccounts(list);
+        if (!initialDoc?.bankAccountId && list.length > 0) {
+          const cur = String(initialDoc?.currency || form.getFieldValue('currency') || 'USD').toUpperCase();
+          const matched =
+            list.find((b: any) => b.currency === cur && b.isDefault) ||
+            list.find((b: any) => b.currency === cur) ||
+            list.find((b: any) => b.isDefault) ||
+            list[0];
+          if (matched?.id) {
+            form.setFieldsValue({ bankAccountId: matched.id });
+          }
+        }
+        if (!initialDoc?.tradeTerm && res.result.defaultTradeTerm) {
+          form.setFieldsValue({ tradeTerm: res.result.defaultTradeTerm });
+        }
       }
     });
 
@@ -121,6 +172,7 @@ export default function TradeDocumentEditor({
         validDays: initialDoc.validDays ?? 15,
         tradeTerm: initialDoc.tradeTerm || DEFAULT_TRADE_TERM,
         currency: initialDoc.currency || 'USD',
+        bankAccountId: initialDoc.bankAccountId || undefined,
         exchangeRate: initialDoc.exchangeRate ?? 7.2,
         markupFactor: initialDoc.markupFactor ?? 1.1,
         depositPercent: initialDoc.depositPercent ?? 30,
@@ -390,8 +442,16 @@ export default function TradeDocumentEditor({
     );
   });
 
-  const blueHeaderStyle = { background: '#d9e1f2', fontWeight: 600 };
-  const yellowHeaderStyle = { background: '#fff59d', fontWeight: 600 };
+  const blueHeaderStyle = {
+    background: 'var(--rk-blue-header, #d9e1f2)',
+    color: 'var(--rk-blue-header-text, #1e293b)',
+    fontWeight: 600,
+  };
+  const yellowHeaderStyle = {
+    background: 'var(--rk-yellow-header, #fff59d)',
+    color: 'var(--rk-yellow-text, #ad6800)',
+    fontWeight: 600,
+  };
 
   const tableColumns: any[] = [
     {
@@ -554,7 +614,7 @@ export default function TradeDocumentEditor({
       width: 140,
       onHeaderCell: () => ({ style: yellowHeaderStyle }),
       render: (_: any, r: any) => (
-        <div style={{ fontSize: 11, background: '#fffde7', padding: 4, borderRadius: 4 }}>
+        <div style={{ fontSize: 11, background: 'var(--rk-yellow-bg, #fffde7)', padding: 4, borderRadius: 4 }}>
           <div>{r.categoryMajor || '-'}</div>
           <div style={{ color: '#888' }}>{r.categoryMinor || ''}</div>
         </div>
@@ -571,7 +631,7 @@ export default function TradeDocumentEditor({
           label: `${s.supplierName} (¥${s.purchasePriceRmb || 0})`,
         }));
         return (
-          <div style={{ background: '#fffde7', padding: 4, borderRadius: 4 }}>
+          <div style={{ background: 'var(--rk-yellow-bg, #fffde7)', padding: 4, borderRadius: 4 }}>
             {supOptions.length > 0 ? (
               <Select
                 size="small"
@@ -610,7 +670,7 @@ export default function TradeDocumentEditor({
       width: 115,
       onHeaderCell: () => ({ style: yellowHeaderStyle }),
       render: (_: any, r: any) => (
-        <div style={{ fontSize: 11, background: '#fffde7', padding: 4, borderRadius: 4 }}>
+        <div style={{ fontSize: 11, background: 'var(--rk-yellow-bg, #fffde7)', padding: 4, borderRadius: 4 }}>
           <Input
             size="small"
             value={r.supplierModel}
@@ -622,11 +682,11 @@ export default function TradeDocumentEditor({
       ),
     },
     {
-      title: '采购底价(RMB) / 参考USD',
+      title: `采购底价(RMB) / 参考${activeCurrency}`,
       width: 135,
       onHeaderCell: () => ({ style: yellowHeaderStyle }),
       render: (_: any, r: any) => (
-        <div style={{ background: '#fffde7', padding: 4, borderRadius: 4 }}>
+        <div style={{ background: 'var(--rk-yellow-bg, #fffde7)', padding: 4, borderRadius: 4 }}>
           <InputNumber
             size="small"
             min={0}
@@ -636,7 +696,8 @@ export default function TradeDocumentEditor({
             onChange={(v) => updateRow(r._key, { purchasePriceRmb: v || 0 })}
           />
           <div style={{ fontSize: 11, color: '#ad6800', marginTop: 2 }}>
-            参考: ${Number(r.suggestedPriceUsd || 0).toFixed(2)}
+            参考: {activeCurrencyMeta.symbol}
+            {Number(r.suggestedPriceUsd || 0).toFixed(2)}
           </div>
         </div>
       ),
@@ -749,24 +810,62 @@ export default function TradeDocumentEditor({
           </Row>
 
           <Row gutter={10} align="bottom">
-            <Col span={9}>
+            <Col span={7}>
               <Form.Item name="tradeTerm" label="Trade Term (贸易条款)">
                 <Input />
               </Form.Item>
             </Col>
-            <Col span={4}>
-              <Form.Item name="fromPhone" label="业务 WhatsApp/电话">
+            <Col span={3}>
+              <Form.Item name="fromPhone" label="业务电话">
                 <Input placeholder="+86 193..." />
               </Form.Item>
             </Col>
-            <Col span={4}>
+            <Col span={3}>
               <Form.Item name="fromEmail" label="业务 Email">
                 <Input />
               </Form.Item>
             </Col>
-            <Col span={2}>
-              <Form.Item name="exchangeRate" label="汇率(RMB/USD)">
-                <InputNumber min={1} step={0.1} style={{ width: '100%' }} />
+            <Col span={3}>
+              <Form.Item name="currency" label="结算币种（实时）">
+                <Select
+                  showSearch
+                  optionFilterProp="label"
+                  options={(liveCurrencies.length > 0 ? liveCurrencies : POPULAR_CURRENCIES).map((c: any) => ({
+                    value: c.code,
+                    label: `${c.code} (${String(c.symbol || c.code).trim()} ${c.nameZh})`,
+                  }))}
+                  onChange={(code) => {
+                    const liveItem = liveCurrencies.find((c: any) => c.code === code);
+                    const meta = getCurrencyMeta(code);
+                    const matchedBank =
+                      bankAccounts.find((b: any) => b.currency === code && b.isDefault) ||
+                      bankAccounts.find((b: any) => b.currency === code);
+                    form.setFieldsValue({
+                      exchangeRate: liveItem?.rmbPerUnit || meta.defaultRateToCny,
+                      ...(matchedBank?.id ? { bankAccountId: matchedBank.id } : {}),
+                    });
+                  }}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={3}>
+              <Form.Item
+                name="exchangeRate"
+                label={
+                  <Space size={4}>
+                    <span>汇率(RMB/{activeCurrency})</span>
+                    <Button
+                      type="link"
+                      size="small"
+                      style={{ padding: 0, height: 'auto', fontSize: 12 }}
+                      icon={<SyncOutlined spin={refreshingRates} />}
+                      title={rateSource ? `拉取最新免费实时汇率 (${rateSource})` : '拉取最新免费实时汇率'}
+                      onClick={() => loadLiveRates(true)}
+                    />
+                  </Space>
+                }
+              >
+                <InputNumber min={0.00001} step={0.05} style={{ width: '100%' }} />
               </Form.Item>
             </Col>
             <Col span={2}>
@@ -780,9 +879,13 @@ export default function TradeDocumentEditor({
                   block
                   icon={<CalculatorOutlined />}
                   onClick={recalcAllPricesByRate}
-                  style={{ background: '#fffbe6', borderColor: '#ffe58f' }}
+                  style={{
+                    background: 'var(--rk-yellow-bg, #fffbe6)',
+                    borderColor: '#faad14',
+                    color: 'var(--rk-yellow-text, #ad6800)',
+                  }}
                 >
-                  重算USD
+                  重算{activeCurrency}
                 </Button>
               </Form.Item>
             </Col>
@@ -826,13 +929,27 @@ export default function TradeDocumentEditor({
           />
 
           <Row gutter={12} style={{ marginTop: 12 }} align="middle">
-            <Col span={mode === 'pi' ? 10 : 14}>
+            <Col span={mode === 'pi' ? 6 : 8}>
+              <Form.Item name="bankAccountId" label="收款银行账户（自动印在 PI / 报价底部）" style={{ marginBottom: 0 }}>
+                <Select
+                  allowClear
+                  showSearch
+                  optionFilterProp="label"
+                  placeholder="在【系统设置】添加收款账户后可选"
+                  options={bankAccounts.map((b: any) => ({
+                    value: b.id,
+                    label: `${b.label} (${b.currency})${b.accountNo ? ` · 尾号${String(b.accountNo).slice(-4)}` : ''}`,
+                  }))}
+                />
+              </Form.Item>
+            </Col>
+            <Col span={mode === 'pi' ? 5 : 6}>
               <Form.Item name="notes" label="备注 (Notes)" style={{ marginBottom: 0 }}>
                 <Input placeholder="补充付款说明、交期或定制备注..." />
               </Form.Item>
             </Col>
             {mode === 'pi' && (
-              <Col span={4}>
+              <Col span={3}>
                 <Form.Item name="depositPercent" label="定金比例 (%)" style={{ marginBottom: 0 }}>
                   <InputNumber min={0} max={100} style={{ width: '100%' }} />
                 </Form.Item>
@@ -841,13 +958,14 @@ export default function TradeDocumentEditor({
             <Col span={10}>
               <div
                 style={{
-                  background: '#f6ffed',
-                  border: '1px solid #b7eb8f',
+                  background: 'var(--rk-summary-bg, #f6ffed)',
+                  border: '1px solid var(--rk-summary-border, #b7eb8f)',
                   borderRadius: 6,
                   padding: '8px 14px',
                   display: 'flex',
                   justifyContent: 'space-between',
                   alignItems: 'center',
+                  color: 'var(--rk-text-primary, #1e293b)',
                 }}
               >
                 <div>
@@ -857,13 +975,14 @@ export default function TradeDocumentEditor({
                 <div style={{ textAlign: 'right' }}>
                   <div>
                     Total Price:{' '}
-                    <Text strong style={{ fontSize: 17, color: '#0958d9' }}>
-                      ${totals.usd.toFixed(2)}
+                    <Text strong style={{ fontSize: 17, color: 'var(--rk-summary-total, #0958d9)' }}>
+                      {activeCurrencyMeta.symbol}
+                      {totals.usd.toFixed(2)}
                     </Text>
                   </div>
                   {mode === 'pi' && (
-                    <div style={{ fontSize: 12, color: '#389e0d' }}>
-                      应付定金 ({depositPercent}%): $
+                    <div style={{ fontSize: 12, color: 'var(--rk-summary-deposit, #389e0d)' }}>
+                      应付定金 ({depositPercent}%): {activeCurrencyMeta.symbol}
                       {((totals.usd * Number(depositPercent || 0)) / 100).toFixed(2)}
                     </div>
                   )}

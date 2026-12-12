@@ -295,9 +295,9 @@ export default function QuoteWorkbench() {
             gap: 10,
             marginBottom: 14,
             padding: '10px 12px',
-            background: '#fafafa',
+            background: 'var(--rk-bg-subtle, #fafafa)',
             borderRadius: 6,
-            border: '1px solid #f0f0f0',
+            border: '1px solid var(--rk-border, #f0f0f0)',
           }}
         >
           <Input.Search

@@ -24,6 +24,7 @@ const QuoteUpdate = lazy(() => import('@/pages/Quote/QuoteUpdate'));
 
 const SalesOrder = lazy(() => import('@/pages/SalesOrder'));
 const Fulfillment = lazy(() => import('@/pages/Fulfillment'));
+const MyTodo = lazy(() => import('@/pages/Todo'));
 const AuditLog = lazy(() => import('@/pages/AuditLog'));
 const AdminManagement = lazy(() => import('@/pages/Admin'));
 const Settings = lazy(() => import('@/pages/Settings/Settings'));
@@ -134,6 +135,7 @@ const routes: Record<string, any> = {
       ),
     },
     { path: '/fulfillment', element: <Fulfillment /> },
+    { path: '/todo', element: <MyTodo /> },
     { path: '/auditlog', element: <AuditLog /> },
     { path: '/invoice', element: <Invoice /> },
     { path: '/invoice/create', element: <InvoiceCreate /> },

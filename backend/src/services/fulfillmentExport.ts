@@ -1,9 +1,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { spawn, execFileSync } = require('child_process');
 const ExcelJS = require('exceljs');
 const moment = require('moment');
+const { getTradeProfile, getBrandLogoFileInfo } = require('@/services/tradeProfileService');
 
 function findChrome(): string | null {
   const envCandidates = [
@@ -14,11 +16,28 @@ function findChrome(): string | null {
   for (const candidate of envCandidates) {
     if (candidate && fs.existsSync(candidate)) return candidate;
   }
-  const macPath = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  if (fs.existsSync(macPath)) return macPath;
-  for (const name of ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser']) {
+  const platformPaths = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    path.join(process.env.LOCALAPPDATA || '', 'Google', 'Chrome', 'Application', 'chrome.exe'),
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe',
+    'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
+  ];
+  for (const p of platformPaths) {
+    if (p && fs.existsSync(p)) return p;
+  }
+  const lookupCmd = process.platform === 'win32' ? 'where' : 'which';
+  const names =
+    process.platform === 'win32'
+      ? ['chrome', 'msedge']
+      : ['google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser'];
+  for (const name of names) {
     try {
-      const resolved = execFileSync('which', [name], { encoding: 'utf8' }).trim();
+      const resolved = execFileSync(lookupCmd, [name], { encoding: 'utf8' })
+        .split(/\r?\n/)[0]
+        .trim();
       if (resolved && fs.existsSync(resolved)) return resolved;
     } catch {
       // ignore
@@ -53,7 +72,7 @@ function imageToDataUri(imgPath?: string): string {
 async function htmlToPdfBuffer(html: string): Promise<Buffer> {
   const chrome = findChrome();
   if (!chrome) throw new Error('未检测到本机 Chrome/Chromium，无法生成 PDF');
-  const tmpDir = path.join(os.tmpdir(), 'trade-crm-pdf');
+  const tmpDir = path.join(__dirname, '..', '..', '.tmp-pdf');
   fs.mkdirSync(tmpDir, { recursive: true });
   const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const htmlPath = path.join(tmpDir, `ft_${stamp}.html`);
@@ -74,7 +93,7 @@ async function htmlToPdfBuffer(html: string): Promise<Buffer> {
         `--user-data-dir=${userDataDir}`,
         '--no-pdf-header-footer',
         `--print-to-pdf=${pdfPath}`,
-        `file://${htmlPath}`,
+        pathToFileURL(htmlPath).href,
       ],
       { stdio: 'ignore' }
     );
@@ -127,9 +146,11 @@ const STATUS_LABEL: Record<string, string> = {
  * 1. 导出生产/采购跟单总表 Excel（发给内部跟单团队或主管复盘，不含客户美金价）
  */
 export async function buildFulfillmentSummaryWorkbook(tasks: any[], title = '生产采购跟单总表') {
+  const profile = await getTradeProfile();
+  const logoAsset = getBrandLogoFileInfo(profile);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet(title);
-  ws.columns = [
+  const colDefs = [
     { header: '跟单号', key: 'taskNo', width: 18 },
     { header: '来源 PI / 版本', key: 'piNo', width: 20 },
     { header: '客户', key: 'client', width: 16 },
@@ -146,6 +167,9 @@ export async function buildFulfillmentSummaryWorkbook(tasks: any[], title = '生
     { header: 'PI 变更提醒', key: 'alert', width: 24 },
     { header: '跟单备注', key: 'notes', width: 24 },
   ];
+  colDefs.forEach((c, idx) => {
+    ws.getColumn(idx + 1).width = c.width;
+  });
 
   const thinBorder = {
     top: { style: 'thin' },
@@ -154,8 +178,41 @@ export async function buildFulfillmentSummaryWorkbook(tasks: any[], title = '生
     right: { style: 'thin' },
   };
 
-  ws.getRow(1).height = 24;
-  ws.getRow(1).eachCell((cell: any) => {
+  // Rows 1-2: Branded Logo + Company & Report Title Header
+  ws.getRow(1).height = 28;
+  ws.getRow(2).height = 24;
+  if (logoAsset.filePath && logoAsset.extension) {
+    ws.mergeCells('A1:C2');
+    const logoId = wb.addImage({ filename: logoAsset.filePath, extension: logoAsset.extension });
+    ws.addImage(logoId, {
+      tl: { col: 0.15, row: 0.15 },
+      ext: { width: 196, height: 44 },
+    });
+    ws.mergeCells('D1:O1');
+    ws.getCell('D1').value = `${profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD'} — ${title}`;
+    ws.getCell('D1').font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FF148F8A' } };
+    ws.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('D2:O2');
+    ws.getCell('D2').value = `导出日期：${moment().format('YYYY-MM-DD HH:mm')} ｜ 共 ${tasks.length} 条跟单任务`;
+    ws.getCell('D2').font = { name: 'Arial', size: 9.5, color: { argb: 'FF555555' } };
+    ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle' };
+  } else {
+    ws.mergeCells('A1:O1');
+    ws.getCell('A1').value = `${profile.companyNameEn || ''} — ${title}`;
+    ws.getCell('A1').font = { name: 'Arial', size: 13, bold: true, color: { argb: 'FF148F8A' } };
+    ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+    ws.mergeCells('A2:O2');
+    ws.getCell('A2').value = `导出日期：${moment().format('YYYY-MM-DD HH:mm')} ｜ 共 ${tasks.length} 条跟单任务`;
+    ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle' };
+  }
+
+  // Row 3: Table Column Headers
+  const headerRow = ws.getRow(3);
+  headerRow.height = 24;
+  colDefs.forEach((c, idx) => {
+    const cell = headerRow.getCell(idx + 1);
+    cell.value = c.header;
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFD9E1F2' } };
     cell.font = { name: 'Arial', size: 10, bold: true };
     cell.alignment = { horizontal: 'center', vertical: 'middle' };
@@ -163,37 +220,40 @@ export async function buildFulfillmentSummaryWorkbook(tasks: any[], title = '生
   });
 
   tasks.forEach((t, idx) => {
-    const r = idx + 2;
+    const r = idx + 4;
     const piLabel = t.pi
       ? `${t.pi.piCode || `PI-${t.pi.year}-${String(t.pi.number).padStart(4, '0')}`} V${t.pi.version || 1}`
       : '-';
     const qty = Number(t.quantity || 0);
     const cost = Number(t.purchasePriceCny || 0);
 
-    const row = ws.addRow({
-      taskNo: t.taskNo,
-      piNo: piLabel,
-      client: t.clientName || t.client?.name || '-',
-      supplyType: t.supplyType === 'outsourced' ? '外购采购' : '自产生产',
-      supplier: t.supplierName || '-',
-      picture: '',
-      itemName: t.itemName,
-      spec: t.description || '',
+    const rowValues = [
+      t.taskNo,
+      piLabel,
+      t.clientName || t.client?.name || '-',
+      t.supplyType === 'outsourced' ? '外购采购' : '自产生产',
+      t.supplierName || '-',
+      '',
+      t.itemName,
+      t.description || '',
       qty,
       cost,
-      costTotal: Number((qty * cost).toFixed(2)),
-      dueDate: t.expectedReadyDate ? moment(t.expectedReadyDate).format('YYYY-MM-DD') : '',
-      status: STATUS_LABEL[t.status] || t.status,
-      alert: t.changeAlert && t.changeAlert !== 'none' ? t.changeDetail || '有变更' : '',
-      notes: t.notes || '',
-    });
+      Number((qty * cost).toFixed(2)),
+      t.expectedReadyDate ? moment(t.expectedReadyDate).format('YYYY-MM-DD') : '',
+      STATUS_LABEL[t.status] || t.status,
+      t.changeAlert && t.changeAlert !== 'none' ? t.changeDetail || '有变更' : '',
+      t.notes || '',
+    ];
 
+    const row = ws.getRow(r);
     row.height = 64;
-    row.eachCell((cell: any, colNum: number) => {
+    rowValues.forEach((val, cIdx) => {
+      const cell = row.getCell(cIdx + 1);
+      cell.value = val;
       cell.font = { name: 'Arial', size: 9.5 };
       cell.border = thinBorder;
       cell.alignment = {
-        horizontal: colNum === 8 || colNum === 15 ? 'left' : 'center',
+        horizontal: cIdx + 1 === 8 || cIdx + 1 === 15 ? 'left' : 'center',
         vertical: 'middle',
         wrapText: true,
       };
@@ -223,6 +283,8 @@ export async function buildFulfillmentSummaryWorkbook(tasks: any[], title = '生
  * 2. 单条生产通知单 / 采购订单 PDF（直接发给工厂车间或外部供应商，严格隐藏客户美金售价！）
  */
 export async function generateWorkOrderPdfBuffer(task: any): Promise<Buffer> {
+  const profile = await getTradeProfile();
+  const logoAsset = getBrandLogoFileInfo(profile);
   const isOutsourced = task.supplyType === 'outsourced';
   const title = isOutsourced ? '外购采购下单通知单 (Purchase Order)' : '工厂生产排产通知单 (Production Order)';
   const piCode = task.pi
@@ -259,7 +321,12 @@ export async function generateWorkOrderPdfBuffer(task: any): Promise<Buffer> {
 </head>
 <body>
   <div class="head">
-    <div class="brand">RUIKING TECHNOLOGY</div>
+    ${
+      logoAsset.dataUri
+        ? `<div style="margin-bottom:6px;"><img src="${logoAsset.dataUri}" style="max-height:42px;max-width:210px;object-fit:contain;" /></div>`
+        : ''
+    }
+    <div style="font-size:12px;color:#444;font-weight:600;">${escapeHtml(profile.companyNameEn || '')}</div>
     <div class="title">${title}</div>
   </div>
 
@@ -320,6 +387,8 @@ export async function generateWorkOrderPdfBuffer(task: any): Promise<Buffer> {
  * 3. 箱单 (Packing List) PDF（基于 PI 明细与箱规自动汇总件数、CBM、毛重 G.W、净重 N.W）
  */
 export async function generatePackingListPdfBuffer(pi: any): Promise<Buffer> {
+  const profile = await getTradeProfile();
+  const logoAsset = getBrandLogoFileInfo(profile);
   const client = typeof pi.client === 'object' && pi.client ? pi.client : {};
   const piCode = pi.piCode || `PI-${pi.year}-${String(pi.number).padStart(4, '0')}`;
   const plCode = piCode.replace(/^PI/i, 'PL').replace(/^RKPI/i, 'RKPL');
@@ -391,9 +460,13 @@ export async function generatePackingListPdfBuffer(pi: any): Promise<Buffer> {
 </head>
 <body>
   <div class="brand">
-    <div class="logo">RUIKING</div>
-    <div class="company">RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD</div>
-    <div style="font-size:9px;color:#555">Ruiking Industrial Park, No. 19 Runke Road, Zhongxin Town, Zengcheng District, Guangzhou, China</div>
+    ${
+      logoAsset.dataUri
+        ? `<div style="margin-bottom:4px;"><img src="${logoAsset.dataUri}" style="max-height:42px;max-width:210px;object-fit:contain;" /></div>`
+        : ''
+    }
+    <div class="company">${escapeHtml(profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD')}</div>
+    <div style="font-size:9px;color:#555">${escapeHtml(profile.factoryAddress || profile.operationAddress || '')}</div>
   </div>
 
   <div class="title">PACKING LIST</div>

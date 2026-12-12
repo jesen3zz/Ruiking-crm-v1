@@ -5,3 +5,188 @@
 .moneyInput input {
   text-align: right;
 }
+
+/* Core Business Highlight Styles (New PI / Newly Pushed Fulfillment Tasks / Alerts) */
+@keyframes ruiking-pulse-dot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(250, 140, 22, 0.7);
+  }
+  70% {
+    box-shadow: 0 0 0 6px rgba(250, 140, 22, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(250, 140, 22, 0);
+  }
+}
+
+.ruiking-pulse-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: #fa8c16;
+  margin-right: 5px;
+  vertical-align: middle;
+  animation: ruiking-pulse-dot 1.8s infinite;
+}
+
+.ruiking-pulse-dot-red {
+  background-color: #ff4d4f;
+}
+
+.ant-table-tbody > tr.row-highlight-new-pi > td {
+  background-color: #fffbe6 !important;
+}
+.ant-table-tbody > tr.row-highlight-new-pi:hover > td {
+  background-color: #fff1b8 !important;
+}
+.ant-table-tbody > tr.row-highlight-new-pi > td:first-child {
+  box-shadow: inset 4px 0 0 0 #faad14;
+}
+
+.ant-table-tbody > tr.row-highlight-action-pi > td {
+  background-color: #e6f4ff !important;
+}
+.ant-table-tbody > tr.row-highlight-action-pi:hover > td {
+  background-color: #bae0ff !important;
+}
+.ant-table-tbody > tr.row-highlight-action-pi > td:first-child {
+  box-shadow: inset 4px 0 0 0 #1677ff;
+}
+
+.ant-table-tbody > tr.row-highlight-new-task > td {
+  background-color: #fff7e6 !important;
+}
+.ant-table-tbody > tr.row-highlight-new-task:hover > td {
+  background-color: #ffe7ba !important;
+}
+.ant-table-tbody > tr.row-highlight-new-task > td:first-child {
+  box-shadow: inset 4px 0 0 0 #fa8c16;
+}
+
+.ant-table-tbody > tr.row-highlight-alert-task > td {
+  background-color: #fff1f0 !important;
+}
+.ant-table-tbody > tr.row-highlight-alert-task:hover > td {
+  background-color: #ffccc7 !important;
+}
+.ant-table-tbody > tr.row-highlight-alert-task > td:first-child {
+  box-shadow: inset 4px 0 0 0 #ff4d4f;
+}
+
+/* Semantic Theme Variables (Light & Dark) */
+:root,
+html[data-theme='light'] {
+  --rk-bg-page: #f4f7f9;
+  --rk-bg-surface: #ffffff;
+  --rk-bg-subtle: #fafafa;
+  --rk-border: #edf0f5;
+  --rk-border-hover: #cbd5e1;
+  --rk-text-primary: #1e293b;
+  --rk-text-secondary: #64748b;
+  --rk-yellow-bg: #fffde7;
+  --rk-yellow-header: #fff59d;
+  --rk-yellow-text: #ad6800;
+  --rk-blue-header: #d9e1f2;
+  --rk-blue-header-text: #1e293b;
+  --rk-summary-bg: #f6ffed;
+  --rk-summary-border: #b7eb8f;
+  --rk-summary-total: #0958d9;
+  --rk-summary-deposit: #389e0d;
+  --rk-warn-card-bg: #fff7e6;
+  --rk-err-card-bg: #fff1f0;
+  --rk-info-card-bg: #f0f7ff;
+  --rk-gold-header-bg: #fffbe6;
+}
+
+html[data-theme='dark'] {
+  --rk-bg-page: #0f172a;
+  --rk-bg-surface: #1e293b;
+  --rk-bg-subtle: #162032;
+  --rk-border: #334155;
+  --rk-border-hover: #475569;
+  --rk-text-primary: #f1f5f9;
+  --rk-text-secondary: #94a3b8;
+  --rk-yellow-bg: rgba(250, 204, 21, 0.14);
+  --rk-yellow-header: rgba(250, 204, 21, 0.24);
+  --rk-yellow-text: #fde047;
+  --rk-blue-header: #1e3a5f;
+  --rk-blue-header-text: #e2e8f0;
+  --rk-summary-bg: rgba(20, 184, 166, 0.14);
+  --rk-summary-border: rgba(20, 184, 166, 0.45);
+  --rk-summary-total: #2dd4bf;
+  --rk-summary-deposit: #4ade80;
+  --rk-warn-card-bg: rgba(250, 140, 22, 0.14);
+  --rk-err-card-bg: rgba(255, 77, 79, 0.14);
+  --rk-info-card-bg: rgba(20, 184, 166, 0.14);
+  --rk-gold-header-bg: rgba(250, 173, 20, 0.15);
+}
+
+/* Dark Mode Theme Polishing */
+html[data-theme='dark'],
+html[data-theme='dark'] body {
+  background-color: #0f172a !important;
+  color: #f1f5f9;
+}
+
+html[data-theme='dark'] .ant-layout {
+  background-color: #0f172a !important;
+}
+
+html[data-theme='dark'] .navigation,
+html[data-theme='dark'] .sidebar-wraper,
+html[data-theme='dark'] .ant-layout-sider {
+  background-color: #1e293b !important;
+  border-right-color: #334155 !important;
+}
+
+html[data-theme='dark'] .ant-card {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+html[data-theme='light'] .ant-card {
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-new-pi > td {
+  background-color: rgba(250, 173, 20, 0.14) !important;
+}
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-new-pi:hover > td {
+  background-color: rgba(250, 173, 20, 0.22) !important;
+}
+
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-action-pi > td {
+  background-color: rgba(22, 119, 255, 0.16) !important;
+}
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-action-pi:hover > td {
+  background-color: rgba(22, 119, 255, 0.24) !important;
+}
+
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-new-task > td {
+  background-color: rgba(250, 140, 22, 0.16) !important;
+}
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-new-task:hover > td {
+  background-color: rgba(250, 140, 22, 0.25) !important;
+}
+
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-alert-task > td {
+  background-color: rgba(255, 77, 79, 0.16) !important;
+}
+html[data-theme='dark'] .ant-table-tbody > tr.row-highlight-alert-task:hover > td {
+  background-color: rgba(255, 77, 79, 0.25) !important;
+}
+
+/* Recharts Dark Mode Tooltip & Legend Safeguard */
+html[data-theme='dark'] .recharts-default-tooltip {
+  background-color: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f1f5f9 !important;
+}
+
+html[data-theme='dark'] .recharts-tooltip-label {
+  color: #f1f5f9 !important;
+}
+
+html[data-theme='dark'] .recharts-legend-item-text {
+  color: #cbd5e1 !important;
+}

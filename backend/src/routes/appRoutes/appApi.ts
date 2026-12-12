@@ -117,13 +117,19 @@ router.route('/invoice/export-trade-pdf/:id').get(
   })
 );
 
-// Client Excel bulk import
+// Client Excel bulk import & per-client follow-up progress
 const clientCtrl = appControllers.clientController;
 if (clientCtrl) {
   router
     .route('/client/import-template')
     .get(requireRoles('owner', 'sales'), catchErrors(clientCtrl.downloadTemplate));
   router.route('/client/import-excel').post(requireRoles('owner', 'sales'), clientCtrl.importExcel);
+  router
+    .route('/client/progress-board')
+    .get(requireRoles('owner', 'sales'), catchErrors(clientCtrl.progressBoard));
+  router
+    .route('/client/progress/:id')
+    .get(requireRoles('owner', 'sales'), catchErrors(clientCtrl.getClientProgress));
 }
 
 // Product image upload & Excel bulk import
@@ -167,6 +173,9 @@ router
 router
   .route('/salesorder/mark-shipped/:id')
   .post(requireRoles('owner', 'sales', 'merchandiser'), catchErrors(piCtrl.markShipped));
+router
+  .route('/salesorder/followup/:id')
+  .post(requireRoles('owner', 'sales'), catchErrors(piCtrl.addFollowUp));
 router.route('/salesorder/mail').post(catchErrors(piCtrl.mail));
 
 // Custom routes for FulfillmentTask (跟单工作台)
@@ -182,6 +191,24 @@ if (ftCtrl) {
     .route('/fulfillmenttask/export-workorder/:id')
     .get(requireRoles('owner', 'sales', 'merchandiser'), catchErrors(ftCtrl.exportWorkOrderPdf));
 }
+
+// Custom routes for WorkTask (外贸经理指派任务 & 执行状态溯源)
+const workTaskCtrl = appControllers.workTaskController;
+if (workTaskCtrl?.updateStatus) {
+  router
+    .route('/worktask/status/:id')
+    .post(requireRoles('owner', 'sales', 'merchandiser'), catchErrors(workTaskCtrl.updateStatus));
+}
+
+// Personal role-scoped notifications (与我相关的消息提醒)
+const notificationCtrl = require('@/controllers/coreControllers/notificationController');
+const { handleSseStream } = require('@/services/realtimeBus');
+router
+  .route('/notification/my')
+  .get(requireRoles('owner', 'sales', 'merchandiser'), catchErrors(notificationCtrl.getMyNotifications));
+router
+  .route('/events/stream')
+  .get(requireRoles('owner', 'sales', 'merchandiser'), handleSseStream);
 
 module.exports = router;
 

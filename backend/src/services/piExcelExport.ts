@@ -2,7 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const ExcelJS = require('exceljs');
 const moment = require('moment');
-const { getTradeProfile } = require('@/services/tradeProfileService');
+const { getTradeProfile, resolveBankAccount, getBrandLogoFileInfo } = require('@/services/tradeProfileService');
 
 /**
  * Exports a RUIKING-styled Customer-Edition Quotation / Proforma Invoice Excel (.xlsx).
@@ -12,11 +12,17 @@ const { getTradeProfile } = require('@/services/tradeProfileService');
 export async function buildTradeDocumentWorkbook(
   doc: any,
   docType: 'QUOTATION' | 'PROFORMA INVOICE',
-  includeInternal = false
+  includeInternal = false,
+  options: { amountMode?: 'full' | 'deposit' } = {}
 ) {
   const profile = await getTradeProfile();
+  const isPi = docType === 'PROFORMA INVOICE';
+  const isDepositOnly = isPi && options.amountMode === 'deposit';
+  const depositPercent = Number(doc.depositPercent ?? 30);
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(docType === 'PROFORMA INVOICE' ? 'Proforma Invoice' : 'Quotation');
+  const ws = wb.addWorksheet(
+    isDepositOnly ? `PI Deposit (${depositPercent}%)` : isPi ? 'Proforma Invoice' : 'Quotation'
+  );
 
   const client = typeof doc.client === 'object' && doc.client ? doc.client : {};
   const createdBy = typeof doc.createdBy === 'object' && doc.createdBy ? doc.createdBy : {};
@@ -46,18 +52,38 @@ export async function buildTradeDocumentWorkbook(
     ws.getColumn(idx + 1).width = w;
   });
 
-  // Row 1-2: Company Header
-  ws.mergeCells('A1:O1');
-  ws.getCell('A1').value = profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD';
-  ws.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FF1F6E6E' } };
-  ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
-  ws.getRow(1).height = 28;
+  // Row 1-2: Real Company Logo (A1:C2) + Company Name & Address (D1:O2)
+  const logoAsset = getBrandLogoFileInfo(profile);
+  ws.getRow(1).height = 30;
+  ws.getRow(2).height = 30;
 
-  ws.mergeCells('A2:O2');
-  ws.getCell('A2').value = `${profile.operationAddress || ''}\n${profile.factoryAddress || ''}`;
-  ws.getCell('A2').font = { name: 'Arial', size: 9, color: { argb: 'FF444444' } };
-  ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
-  ws.getRow(2).height = 28;
+  if (logoAsset.filePath && logoAsset.extension) {
+    ws.mergeCells('A1:C2');
+    const logoId = wb.addImage({ filename: logoAsset.filePath, extension: logoAsset.extension });
+    ws.addImage(logoId, {
+      tl: { col: 0.15, row: 0.15 },
+      ext: { width: 196, height: 48 },
+    });
+    ws.mergeCells('D1:O1');
+    ws.getCell('D1').value = profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD';
+    ws.getCell('D1').font = { name: 'Arial', size: 15, bold: true, color: { argb: 'FF148F8A' } };
+    ws.getCell('D1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('D2:O2');
+    ws.getCell('D2').value = `${profile.operationAddress || ''}\n${profile.factoryAddress || ''}`;
+    ws.getCell('D2').font = { name: 'Arial', size: 9, color: { argb: 'FF444444' } };
+    ws.getCell('D2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  } else {
+    ws.mergeCells('A1:O1');
+    ws.getCell('A1').value = profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD';
+    ws.getCell('A1').font = { name: 'Arial', size: 16, bold: true, color: { argb: 'FF148F8A' } };
+    ws.getCell('A1').alignment = { horizontal: 'center', vertical: 'middle' };
+
+    ws.mergeCells('A2:O2');
+    ws.getCell('A2').value = `${profile.operationAddress || ''}\n${profile.factoryAddress || ''}`;
+    ws.getCell('A2').font = { name: 'Arial', size: 9, color: { argb: 'FF444444' } };
+    ws.getCell('A2').alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+  }
 
   // Rows 3-6: Party & Document Info
   const docNo =
@@ -67,7 +93,7 @@ export async function buildTradeDocumentWorkbook(
 
   const infoRows: Array<[string, string, string]> = [
     [`TO: ${client.name || ''}`, `From: ${doc.fromName || createdBy.name || ''}`, `${docType === 'PROFORMA INVOICE' ? 'PI No.' : 'Quote No.'}: ${docNo}`],
-    [`Company Name: ${client.name || ''}`, `Company Name: RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD`, `Client Code: ${doc.clientCode || ''}`],
+    [`Company Name: ${client.name || ''}`, `Company Name: ${profile.companyNameEn || 'RUIKING TECHNOLOGY (GUANGZHOU) CO., LTD'}`, `Client Code: ${doc.clientCode || ''}`],
     [`Phone NO.: ${client.phone || ''}`, `Phone NO.: ${doc.fromPhone || ''}`, `Date: ${moment(doc.date || new Date()).format('YYYY/MM/DD')}`],
     [`Email: ${client.email || ''}`, `Email: ${doc.fromEmail || createdBy.email || ''}`, `Valid: ${doc.validDays || 15} days`],
   ];
@@ -95,7 +121,11 @@ export async function buildTradeDocumentWorkbook(
 
   // Row 8: Title
   ws.mergeCells('A8:O8');
-  ws.getCell('A8').value = docType === 'PROFORMA INVOICE' ? 'Proforma Invoice' : 'Quotation';
+  ws.getCell('A8').value = isDepositOnly
+    ? `Proforma Invoice — Deposit (${depositPercent}%)`
+    : isPi
+    ? 'Proforma Invoice'
+    : 'Quotation';
   ws.getCell('A8').font = { name: 'Arial', size: 13, bold: true, italic: true };
   ws.getCell('A8').alignment = { horizontal: 'center', vertical: 'middle' };
   ws.getRow(8).height = 24;
@@ -215,8 +245,23 @@ export async function buildTradeDocumentWorkbook(
         vertical: 'middle',
         wrapText: true,
       };
+      const currCode = String(doc.currency || 'USD').toUpperCase();
+      const excelSymMap: Record<string, string> = {
+        USD: '$',
+        CNY: '¥',
+        JPY: '¥',
+        EUR: '€',
+        GBP: '£',
+        HKD: 'HK$',
+        AUD: 'A$',
+        CAD: 'C$',
+        SGD: 'S$',
+        KRW: '₩',
+        RUB: '₽',
+      };
+      const excelSym = excelSymMap[currCode] || `${currCode} `;
       if (cIdx === 12 || cIdx === 14 || cIdx === 21) {
-        cell.numFmt = '$#,##0.00';
+        cell.numFmt = `"${excelSym}"#,##0.00`;
       } else if (cIdx === 8 || cIdx === 10) {
         cell.numFmt = '0.00';
       } else if (cIdx === 9 || cIdx === 11) {
@@ -242,21 +287,94 @@ export async function buildTradeDocumentWorkbook(
   });
 
   // Total Row
+  const currCode = String(doc.currency || 'USD').toUpperCase();
+  const excelSymMap: Record<string, string> = {
+    USD: '$',
+    CNY: '¥',
+    JPY: '¥',
+    EUR: '€',
+    GBP: '£',
+    HKD: 'HK$',
+    AUD: 'A$',
+    CAD: 'C$',
+    SGD: 'S$',
+    KRW: '₩',
+    RUB: '₽',
+  };
+  const totalSym = excelSymMap[currCode] || `${currCode} `;
+
   const totalRowNum = 11 + items.length;
   ws.getRow(totalRowNum).height = 24;
   ws.mergeCells(`A${totalRowNum}:J${totalRowNum}`);
-  ws.getCell(`A${totalRowNum}`).value = 'TOTAL';
+  ws.getCell(`A${totalRowNum}`).value = isDepositOnly ? 'ORDER TOTAL (FOR REFERENCE)' : 'TOTAL';
   ws.getCell(`A${totalRowNum}`).alignment = { horizontal: 'right', vertical: 'middle' };
   ws.getCell(`K${totalRowNum}`).value = Number(sumCbm.toFixed(2));
   ws.getCell(`L${totalRowNum}`).value = Number(sumGw.toFixed(2));
   ws.getCell(`O${totalRowNum}`).value = Number(sumUsd.toFixed(2));
-  ws.getCell(`O${totalRowNum}`).numFmt = '$#,##0.00';
+  ws.getCell(`O${totalRowNum}`).numFmt = `"${totalSym}"#,##0.00`;
 
   for (let c = 1; c <= (includeInternal ? 22 : 15); c++) {
     const cell = ws.getCell(totalRowNum, c);
     cell.font = { name: 'Arial', size: 10, bold: true };
     cell.border = thinBorder;
     if (c > 10) cell.alignment = { horizontal: 'center', vertical: 'middle' };
+  }
+
+  let nextSectionRow = totalRowNum + 2;
+  if (isPi) {
+    const depositAmount = Number(((sumUsd * depositPercent) / 100).toFixed(2));
+    const balanceAmount = Math.max(0, Number((sumUsd - depositAmount).toFixed(2)));
+    const payRowNum = totalRowNum + 1;
+    ws.getRow(payRowNum).height = 24;
+    ws.mergeCells(`A${payRowNum}:N${payRowNum}`);
+    ws.getCell(`A${payRowNum}`).value = isDepositOnly
+      ? `DEPOSIT PAYABLE NOW (${depositPercent}% T/T ADVANCE)`
+      : `Deposit (${depositPercent}%): ${totalSym}${depositAmount.toFixed(2)}  |  Balance (${100 - depositPercent}%): ${totalSym}${balanceAmount.toFixed(2)}`;
+    ws.getCell(`A${payRowNum}`).alignment = { horizontal: 'right', vertical: 'middle' };
+    ws.getCell(`O${payRowNum}`).value = isDepositOnly ? depositAmount : Number(sumUsd.toFixed(2));
+    ws.getCell(`O${payRowNum}`).numFmt = `"${totalSym}"#,##0.00`;
+    for (let c = 1; c <= 15; c++) {
+      const cell = ws.getCell(payRowNum, c);
+      cell.font = {
+        name: 'Arial',
+        size: 10,
+        bold: true,
+        color: isDepositOnly ? { argb: 'FFAD6800' } : { argb: 'FF1F6E6E' },
+      };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: isDepositOnly ? 'FFFFFBE6' : 'FFF2F5FA' },
+      };
+      cell.border = thinBorder;
+      if (c === 15) cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+    nextSectionRow = payRowNum + 2;
+  }
+
+  const bank =
+    doc.bankAccountSnapshot && (doc.bankAccountSnapshot.bankName || doc.bankAccountSnapshot.accountNo)
+      ? doc.bankAccountSnapshot
+      : resolveBankAccount(profile, doc.bankAccountId, doc.currency);
+
+  if (bank && (bank.bankName || bank.accountNo)) {
+    const startRow = nextSectionRow;
+    const bankLines = [
+      `Remittance Bank Details (${bank.currency || doc.currency || 'USD'}${bank.label ? ` - ${bank.label}` : ''}):`,
+      `Beneficiary: ${bank.beneficiary || profile.companyNameEn || ''}`,
+      `Bank Name: ${bank.bankName || ''}${bank.swiftCode ? `  |  SWIFT: ${bank.swiftCode}` : ''}`,
+      bank.accountNo ? `Account No.: ${bank.accountNo}` : '',
+      bank.bankAddress ? `Bank Address: ${bank.bankAddress}` : '',
+      bank.notes ? `Note: ${bank.notes}` : '',
+    ].filter(Boolean);
+
+    bankLines.forEach((line, idx) => {
+      const rNum = startRow + idx;
+      ws.mergeCells(`A${rNum}:O${rNum}`);
+      ws.getCell(`A${rNum}`).value = line;
+      ws.getCell(`A${rNum}`).font = { name: 'Arial', size: 9, bold: idx === 0 };
+      ws.getRow(rNum).height = 17;
+    });
   }
 
   return wb;
